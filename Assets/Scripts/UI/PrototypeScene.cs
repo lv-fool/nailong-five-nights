@@ -1133,6 +1133,30 @@ namespace NailongFNAF.UI
             {
                 _enemyDirector.Attacked -= OnEnemyAttacked;
             }
+
+            if (_staticMaterial != null)
+            {
+                Destroy(_staticMaterial);
+                _staticMaterial = null;
+            }
+
+            if (_monitorCrtMaterial != null)
+            {
+                Destroy(_monitorCrtMaterial);
+                _monitorCrtMaterial = null;
+            }
+
+            if (_redSpreadMat != null)
+            {
+                Destroy(_redSpreadMat);
+                _redSpreadMat = null;
+            }
+
+            if (_titleStaticMaterial != null)
+            {
+                Destroy(_titleStaticMaterial);
+                _titleStaticMaterial = null;
+            }
         }
 
         private void Update()
@@ -1147,6 +1171,11 @@ namespace NailongFNAF.UI
             // 那一帧把人弄死（timeScale = 0），那种情况下后面的分支全被挡掉，
             // 倒计时要是排在末尾就永远没人推，游戏卡在一片红里出不去。
             TickBelialQuit();
+
+            // 拍片模式（F9）：自动演出 + 收尾。
+            // ⚠️ 必须排在 HandleMenu **之前** —— 死亡面板会把 _menuOpen 打开，
+            // 那之后 Update 就 return 了，「停几秒录道歉、再放完成板」只能靠这里推。
+            TickPromoEarly(gm);
 
             // 菜单开着 / 出现结算面板时，冻住这一夜，等玩家选择
             HandleMenu(gm);
@@ -1173,7 +1202,7 @@ namespace NailongFNAF.UI
             // 永夜模式：撑得越久敌人越凶（普通模式什么都不做）
             UpdateEndlessRamp(gm);
 
-            if (Input.GetKeyDown(KeyCode.R))
+            if (!_promoActive && Input.GetKeyDown(KeyCode.R))
             {
                 gm.Restart();
                 ClearJumpscare();
@@ -1258,7 +1287,12 @@ namespace NailongFNAF.UI
 
         private void UpdateView(GameManager gm)
         {
-            if (!CanOperate(gm))
+            if (_promoActive)
+            {
+                // 拍片模式：镜头朝向由演出脚本给（见 PrototypeScene.Promo.cs）
+                _panTarget = _promoTargetPan;
+            }
+            else if (!CanOperate(gm))
             {
                 // 断电 / 天亮 / 被抓 —— 视角锁回正面，只能眼睁睁看着
                 _panTarget = 0f;
@@ -1313,6 +1347,11 @@ namespace NailongFNAF.UI
         /// <summary>点桌上的手机接通奶包 —— 得先把她转到画面中间（那时手机亮着）。</summary>
         private void TryNaibaoPhoneClick(GameManager gm)
         {
+            if (_promoActive)
+            {
+                return;
+            }
+
             HandleNaibaoPhoneClick(gm);
         }
 
@@ -1518,6 +1557,11 @@ namespace NailongFNAF.UI
         /// <summary>鼠标碰到屏幕底部边缘就升 / 放监控（进入边缘算一次，不是每帧）。</summary>
         private void HandleMonitorHotspot(GameManager gm)
         {
+            if (_promoActive)
+            {
+                return;
+            }
+
             // M 键快捷开关监控 —— 和鼠标碰屏幕底边等价（同一个 ToggleMonitor，
             // 所以音效、奶包抢监控那套逻辑都跟着走）
             if (Input.GetKeyDown(KeyCode.M) && CanOperate(gm))
@@ -1554,6 +1598,11 @@ namespace NailongFNAF.UI
 
         private void HandleCameraKeys(GameManager gm)
         {
+            if (_promoActive)
+            {
+                return;
+            }
+
             if (!gm.MonitorUp)
             {
                 return;
@@ -1607,6 +1656,11 @@ namespace NailongFNAF.UI
 
         private void HandleNightKeys(GameManager gm)
         {
+            if (_promoActive)
+            {
+                return;
+            }
+
             if (_enemyDirector == null)
             {
                 return;
@@ -7678,7 +7732,13 @@ namespace NailongFNAF.UI
             _staticOverlay.raycastTarget = false;
             _staticOverlay.enabled = false;
 
-            var staticShader = Shader.Find("NailongFNAF/MonitorStatic");
+            // ⚠️ 材质从 Resources 拿模板，不要只靠 Shader.Find ——
+            // 否则 MonitorStatic 没有资源引用，打发行版时会被 Unity 剔除。
+            var staticTemplate = Resources.Load<Material>("MonitorStaticMaterial");
+            var staticShader = staticTemplate != null
+                ? staticTemplate.shader
+                : Shader.Find("NailongFNAF/MonitorStatic");
+
             if (staticShader != null)
             {
                 _staticMaterial = new Material(staticShader);
@@ -8376,6 +8436,11 @@ namespace NailongFNAF.UI
         /// </summary>
         private void HandleNaibaoCallKeys(GameManager gm)
         {
+            if (_promoActive)
+            {
+                return;
+            }
+
             if (gm == null || !gm.NaibaoTalking)
             {
                 return;
@@ -8575,6 +8640,13 @@ namespace NailongFNAF.UI
 
             // 故事模式彩蛋（第 4 / 5 夜）：每 5 秒掷一次 0.05%，等不到就拿这颗按钮看。
             // 点完之后**把监控升起来**才会撞上 —— 彩蛋的触发条件就是「下一次监控」。
+            MakeDebugButton(panel.transform, "奶包抢监控", 680f, 24f, 150f, 34f,
+                DebugNaibaoMonitorGrab);
+
+            // 拍片模式（宣传片自动演出，见 PrototypeScene.Promo.cs）：
+            // 按一下自动演完《夜班》全部分镜，录一次屏就够 —— 也可以直接按 F9。
+            MakeDebugButton(panel.transform, "拍片模式", 840f, 24f, 150f, 34f,
+                DebugStartPromo);
             MakeDebugButton(panel.transform, "贝利亚虚影", 680f, -38f, 150f, 34f,
                 DebugTriggerCameo);
 
@@ -8957,6 +9029,18 @@ namespace NailongFNAF.UI
             gm.Cameo.DebugArm();
         }
 
+        /// <summary>调试/拍片用：让奶包立刻抢一次监控（不用等 30 秒随机）。</summary>
+        private void DebugNaibaoMonitorGrab()
+        {
+            var gm = GameManager.Instance;
+            if (gm == null || gm.Naibao == null)
+            {
+                return;
+            }
+
+            gm.Naibao.ForceMonitorGrab();
+        }
+
         /// <summary>调试用：时间往前跳 2 分钟。</summary>
         private void DebugAdvanceTwoMinutes()
         {
@@ -9055,11 +9139,16 @@ namespace NailongFNAF.UI
             // ⚠️ 优先走 **Resources.Load**（和 PanoMaterial 同一套路）：
             // Shader.Find 在发行版里会因为「没人引用」被剔除而返回 null，
             // 而 Resources 下的材质资产是**一定会打进包**的，它引用的 shader 也跟着进。
-            // （UnityEditor.GraphicsSettings.alwaysIncludedShaders 那套在中国版
-            //   2022.3 上取不到类型，不指望它。）
-            var mat = Resources.Load<Material>("RedSpreadMaterial");
+            // ⚠️ 必须 **克隆一份运行时实例**（new Material），不能直接改模板资产，
+            // 否则编辑器里每次 Play 触发跳杀都会把磁盘上的 RedSpreadMaterial.mat 写脏。
+            var template = Resources.Load<Material>("RedSpreadMaterial");
+            Material mat = null;
 
-            if (mat == null)
+            if (template != null)
+            {
+                mat = new Material(template);
+            }
+            else
             {
                 // 兜底：材质资产缺失时临时建一个（编辑器里够用）
                 var spreadShader = Shader.Find("NailongFNAF/RedSpread");

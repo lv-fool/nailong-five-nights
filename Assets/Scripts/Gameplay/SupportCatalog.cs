@@ -62,7 +62,7 @@ namespace NailongFNAF.Gameplay
             new SupportDef(
                 "serotonin",
                 "血清素",
-                "掉电慢四分之一。就……心情稳一点，电也稳一点。",
+                "掉电慢四分之一。……心里稳一点的时候，手边这点电好像也稳一点。",
                 SupportCategory.Power,
                 SupportRarity.Rare,
                 SupportEffect.DrainRateDown,
@@ -133,7 +133,7 @@ namespace NailongFNAF.Gameplay
             new SupportDef(
                 "melatonin",
                 "褪黑素",
-                "每次过点，它们会停六秒。像睡着了一样，别去叫醒它们。",
+                "每次过点，它们会停六秒。像终于睡着了一样，趁这会儿别吵醒它们。",
                 SupportCategory.Judgement,
                 SupportRarity.Common,
                 SupportEffect.HourlyFreeze,
@@ -174,7 +174,7 @@ namespace NailongFNAF.Gameplay
             new SupportDef(
                 "dopamine",
                 "多巴胺",
-                "它们走得慢两成。看着慢，其实还是在走。",
+                "它们走得慢两成。看着是缓下来了，其实步子一直没停。",
                 SupportCategory.Enemy,
                 SupportRarity.Common,
                 SupportEffect.EnemySpeedDown,
@@ -184,7 +184,7 @@ namespace NailongFNAF.Gameplay
             new SupportDef(
                 "olanzapine",
                 "奥氮平",
-                "黑化的那些，把「灯加门」那条还回来了——只关门就能拦住。",
+                "黑化的那些，把「灯加门」的规矩还回来了——只关门就能拦住。世界偶尔也该讲点道理。",
                 SupportCategory.Enemy,
                 SupportRarity.Legendary,
                 SupportEffect.BlackenedRuleRelaxed,
@@ -245,7 +245,7 @@ namespace NailongFNAF.Gameplay
             new SupportDef(
                 "recheck",
                 "复诊",
-                "你认识过的那些，弱点会亮在监控上。红色那块，照那儿打。",
+                "你见过面的那些，弱点会亮在监控上。红的那一块，照准了再出手。",
                 SupportCategory.Info,
                 SupportRarity.Rare,
                 SupportEffect.WeakPointHighlight,
@@ -287,7 +287,7 @@ namespace NailongFNAF.Gameplay
             new SupportDef(
                 "twolives",
                 "两条命",
-                "一次致命，会变成重伤。你还站得住，只是会很疼。",
+                "一次致命会改成重伤。你还站得住，只是接下来会疼一阵子。",
                 SupportCategory.Insurance,
                 SupportRarity.Rare,
                 SupportEffect.LethalToWound,
@@ -308,7 +308,7 @@ namespace NailongFNAF.Gameplay
             new SupportDef(
                 "alarm",
                 "闹钟",
-                "时间走快一成半。早点到点，但一口气也更长。",
+                "时间走快一成半。天亮得早一点，只是每一口气都得喘得更急。",
                 SupportCategory.Time,
                 SupportRarity.Rare,
                 SupportEffect.TimeScale,
@@ -349,7 +349,7 @@ namespace NailongFNAF.Gameplay
             new SupportDef(
                 "adherence",
                 "依从性好",
-                "你已经拿到的那些，全都再多一成半。听话的人有好报。",
+                "你拿到的那些支援，全都再强一成半。按时听话的人，总该多一点回报。",
                 SupportCategory.Draw,
                 SupportRarity.Legendary,
                 SupportEffect.AmplifyAll,
@@ -383,7 +383,7 @@ namespace NailongFNAF.Gameplay
             new SupportDef(
                 "placebo",
                 "安慰剂",
-                "说明书写得像传奇。其实只有三个点。……对不起。",
+                "说明书写得像传奇，拆开其实只有三个点。……对不起，可有时候信一下也管用。",
                 SupportCategory.Egg,
                 SupportRarity.Egg,
                 SupportEffect.Placebo,

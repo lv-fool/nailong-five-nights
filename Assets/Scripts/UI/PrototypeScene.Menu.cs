@@ -66,6 +66,7 @@ namespace NailongFNAF.UI
         // 菜单三层视图
         private GameObject _menuRoot;
         private GameObject _titleView;
+        private Material _titleStaticMaterial;
         private GameObject _levelView;
         private GameObject _endView;
         private GameObject _pauseView;
@@ -183,15 +184,13 @@ namespace NailongFNAF.UI
         /// </summary>
         private void BuildTitleSilhouettes(Transform parent)
         {
-            // 左：牛来（上）+ 噜噜（下）；右：袋鼠（上）+ 奶龙（下）
-            // 锚点略超出 0~1 → 只露出半个身子，像是从画面外探进来
-            // 四个位置都错开 —— x 不摆在同一竖线上、y 也拉开，再加不同旋转，
-            // 免得像排队。特意让右侧两只一高一低一内一外（原来袋鼠和奶龙
-            // 都挤在 x≈0.95，撞到一起了）。
-            BuildSilhouette(parent, EnemyId.Niulai,   0.045f, 0.74f, 0.48f, 0.30f, -7f);
-            BuildSilhouette(parent, EnemyId.Lulu,     0.115f, 0.19f, 0.38f, 0.26f,  6f);
-            BuildSilhouette(parent, EnemyId.Daishu,   0.985f, 0.80f, 0.44f, 0.32f,  9f);
-            BuildSilhouette(parent, EnemyId.Nailong,  0.895f, 0.16f, 0.38f, 0.28f, -7f);
+            // 2026-12-15 改版：菜单整块靠左，四只全挪到**右半边**，奶龙最大、压在最上层当主视觉。
+            // 锚点略超出 0~1 → 只露出半个身子，像是从画面外探进来。
+            // 四个位置都错开 + 不同旋转，免得像排队。调用顺序 = 叠放顺序（后画的在上面）。
+            BuildSilhouette(parent, EnemyId.Daishu,   0.63f, 0.76f, 0.40f, 0.22f,  7f);
+            BuildSilhouette(parent, EnemyId.Niulai,   0.99f, 0.82f, 0.46f, 0.26f, -8f);
+            BuildSilhouette(parent, EnemyId.Lulu,     0.60f, 0.17f, 0.34f, 0.22f,  5f);
+            BuildSilhouette(parent, EnemyId.Nailong,  0.84f, 0.34f, 0.72f, 0.34f, -3f);
         }
 
         /// <summary>
@@ -275,7 +274,11 @@ namespace NailongFNAF.UI
             var raw = go.GetComponent<RawImage>();
             raw.raycastTarget = false;
 
-            var shader = Shader.Find("NailongFNAF/MonitorStatic");
+            // 优先从 Resources 模板拿 shader，避免发行版打包时 MonitorStatic 被剔除。
+            var staticTemplate = Resources.Load<Material>("MonitorStaticMaterial");
+            var shader = staticTemplate != null
+                ? staticTemplate.shader
+                : Shader.Find("NailongFNAF/MonitorStatic");
             if (shader == null)
             {
                 // shader 缺失就整层不要（标题页照常能用，只是没有动态背景）
@@ -283,8 +286,8 @@ namespace NailongFNAF.UI
                 return;
             }
 
-            var mat = new Material(shader);
-            raw.material = mat;
+            _titleStaticMaterial = new Material(shader);
+            raw.material = _titleStaticMaterial;
             raw.texture = Texture2D.whiteTexture;
 
             // ⚠️ 强度走**顶点色 alpha**（shader 里读 IN.color.a），
@@ -296,39 +299,47 @@ namespace NailongFNAF.UI
         {
             _titleView = MakeFullScreenPanel("TitleView", new Color(0f, 0f, 0f, 0f), _menuRoot.transform);
 
-            // 背景：动态雪花屏（最底层）
+            // 背景：动态雪花屏（最底层）→ 剪影 → 暗角 → 文字
             BuildTitleStatic(_titleView.transform);
-
             BuildTitleSilhouettes(_titleView.transform);
+            AddMenuVignette(_titleView.transform);
 
-            MakeLabel(_titleView.transform, "奶龙的五夜后宫", 72, new Color(0.95f, 0.85f, 0.3f),
-                new Vector2(0.5f, 0.82f), new Vector2(0.5f, 0.82f), new Vector2(0f, 0f), new Vector2(1100f, 120f));
-            MakeLabel(_titleView.transform, "NAILONG · FIVE NIGHTS", 26, new Color(0.7f, 0.7f, 0.75f),
-                new Vector2(0.5f, 0.73f), new Vector2(0.5f, 0.73f), new Vector2(0f, 0f), new Vector2(1100f, 50f));
+            // ── 2026-12-15 改版：整块靠左（FNAF 1 标题页的排法），右半边留给剪影 ──
+            const float left = 0.07f;
 
-            // 分隔装饰线：放在副标题与按钮之间，别让它压到按钮
-            MakeDivider(_titleView.transform, new Vector2(0.5f, 0.66f));
+            MakeLeftLabel(_titleView.transform, "奶龙的五夜后宫", UiTheme.SizeTitle + 8, UiTheme.Accent,
+                new Vector2(left, 0.82f), new Vector2(1100f, 120f));
+            MakeLeftLabel(_titleView.transform, "NAILONG  ·  FIVE NIGHTS", 28, UiTheme.TextDim,
+                new Vector2(left, 0.735f), new Vector2(1100f, 50f));
 
-            // ⚠️ 按钮 84px 高 ≈ 画布 9.3%，**间距必须 ≥ 0.10**，否则会叠在一起（这里踩过）
+            // 分隔线：一段奶龙黄短线
+            MakeRule(_titleView.transform, new Vector2(left, 0.685f), new Vector2(0f, 0.5f), Vector2.zero,
+                new Vector2(440f, 3f), new Color(UiTheme.Accent.r, UiTheme.Accent.g, UiTheme.Accent.b, 0.55f));
+
+            // ⚠️ 按钮 76px 高 ≈ 画布 7%，行距 0.09 ≈ 97px，不会叠
             // 五个按钮依次排开：故事模式 / 自定义夜 / 永夜模式 / 成就 / 退出
-            MakeMenuButton(_titleView.transform, "故事模式", Vector2.zero,
-                new Vector2(0.5f, 0.57f), OnStartClicked);
+            var wide = new Vector2(620f, 76f);
+            Button storyButton = MakeMenuButton(_titleView.transform, "故事模式", Vector2.zero,
+                new Vector2(left, 0.58f), OnStartClicked, MenuButtonRole.Primary, true, wide);
+            _storyLabel = storyButton.GetComponentInChildren<Text>();
             Button customButton = MakeMenuButton(_titleView.transform, "自定义夜", Vector2.zero,
-                new Vector2(0.5f, 0.47f), OnCustomClicked);
+                new Vector2(left, 0.49f), OnCustomClicked, MenuButtonRole.Normal, true, wide);
             _customLabel = customButton.GetComponentInChildren<Text>();
             _customButton = customButton;
             Button endlessButton = MakeMenuButton(_titleView.transform, "永夜模式", Vector2.zero,
-                new Vector2(0.5f, 0.37f), OnEndlessClicked);
+                new Vector2(left, 0.40f), OnEndlessClicked, MenuButtonRole.Normal, true, wide);
             _endlessLabel = endlessButton.GetComponentInChildren<Text>();
             MakeMenuButton(_titleView.transform, "成就", Vector2.zero,
-                new Vector2(0.5f, 0.27f), OnAchievementsClicked);
+                new Vector2(left, 0.31f), OnAchievementsClicked, MenuButtonRole.Normal, true, wide);
             MakeMenuButton(_titleView.transform, "退出", Vector2.zero,
-                new Vector2(0.5f, 0.17f), OnQuitClicked);
+                new Vector2(left, 0.22f), OnQuitClicked, MenuButtonRole.Normal, true, wide);
 
-            MakeLabel(_titleView.transform, "撑过 12 点到 6 点。鼠标看左右、升起监控、关门开灯、按手电筒。",
-                20, new Color(0.55f, 0.55f, 0.6f),
-                new Vector2(0.5f, 0.05f), new Vector2(0.5f, 0.05f), new Vector2(0f, 0f), new Vector2(1200f, 40f));
+            MakeLeftLabel(_titleView.transform, "撑过 12 点到 6 点。鼠标看左右、升起监控、关门开灯、按手电筒。",
+                UiTheme.SizeSmall, UiTheme.TextDim, new Vector2(left, 0.07f), new Vector2(1300f, 40f));
         }
+
+        /// <summary>标题页「故事模式」按钮的文字（后面会挂一个「第 N 夜」的小尾巴）。</summary>
+        private Text _storyLabel;
 
         /// <summary>
         /// 分隔装饰线：一段居中的细横条 + 两端各一个菱形点（手绘风小点缀）。
@@ -355,29 +366,43 @@ namespace NailongFNAF.UI
         private void BuildLevelView()
         {
             _levelView = MakeFullScreenPanel("LevelView", new Color(0f, 0f, 0f, 0f), _menuRoot.transform);
+            AddMenuVignette(_levelView.transform);
 
-            MakeLabel(_levelView.transform, "选择夜晚", 52, new Color(0.95f, 0.85f, 0.3f),
-                new Vector2(0.5f, 0.88f), new Vector2(0.5f, 0.88f), new Vector2(0f, 0f), new Vector2(900f, 90f));
+            MakeLabel(_levelView.transform, "选择夜晚", UiTheme.SizeHeading + 4, UiTheme.Accent,
+                new Vector2(0.5f, 0.89f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(900f, 90f));
 
-            MakeLabel(_levelView.transform, "通关前一晚，点亮下一夜。", 26,
-                new Color(0.84f, 0.85f, 0.89f),
-                new Vector2(0.5f, 0.79f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1100f, 44f));
+            MakeLabel(_levelView.transform, "通关前一晚，点亮下一夜。", UiTheme.SizeSmall + 2, UiTheme.TextDim,
+                new Vector2(0.5f, 0.815f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1100f, 44f));
 
-            // 6 个夜晚按钮排两行。⚠️ 按钮 320px 宽 ≈ 画布 0.20，列距必须 ≥ 0.21 才不互相压边；
-            // 锁着的按钮**不加「未解锁」后缀** —— 字一长就撑破按钮、和隔壁撞在一起，
-            // 靠 interactable = false 的灰色已经够区分了。
+            // 2026-12-15 改版：五张夜卡**横排一行**（旧版 3+2 两行，右下空一格很别扭）。
+            // 卡片 330 宽、列距 0.185 × 1920 ≈ 355，不会互相压边。
+            //
+            //   ┌──────────┐
+            //   │    3     │ ← 大号数字（解锁 = 奶龙黄，锁着 = 灰）
+            //   │  当前    │ ← 状态：已通关 / 当前 / 未解锁
+            //   │ 故事碎片 │
+            //   │ [ 进入 ] │ ← _nightButtons[i]
+            //   └──────────┘
             for (int i = 0; i < NightCount; i++)
             {
                 int night = i;
-                int col = i % 3;
-                int row = i / 3;
-                float x = (col - 1) * 0.27f;
-                float y = 0.65f - row * 0.29f;
-                MakeMenuCard(_levelView.transform, "NightCard" + i,
-                    new Vector2(0.5f + x, y - 0.065f), new Vector2(470f, 270f));
+                float x = 0.5f + (i - (NightCount - 1) * 0.5f) * 0.185f;
 
-                bool unlocked = i <= UnlockedNight;
-                string label = NightName(i);
+                Image card = MakeMenuCard(_levelView.transform, "NightCard" + i,
+                    new Vector2(x, 0.47f), new Vector2(330f, 600f));
+                _nightCards[i] = card;
+                Transform c = card.transform;
+
+                _nightNumberTexts[i] = MakeLabel(c, (i + 1).ToString(), 132, UiTheme.Accent,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 205f), new Vector2(300f, 150f));
+                _nightNumberTexts[i].raycastTarget = false;
+
+                _nightStatusTexts[i] = MakeLabel(c, string.Empty, UiTheme.SizeSmall, UiTheme.TextDim,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 115f), new Vector2(300f, 36f));
+                _nightStatusTexts[i].raycastTarget = false;
+
+                MakeRule(c, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 88f),
+                    new Vector2(250f, 2f), UiTheme.PanelEdge);
 
                 // ⚠️ 监听器**无条件绑定**，解锁与否只交给 interactable 管 ——
                 // Button.onClick 在 interactable == false 时本来就不会触发，安全。
@@ -386,16 +411,15 @@ namespace NailongFNAF.UI
                 // 那一刻还锁着的夜**永远没有监听器**，之后通关解锁时
                 // RefreshLevelButtons 只把 interactable 打开，点下去毫无反应 ——
                 // 玩家必须重启游戏才恢复（2026-10-27 定位）。
-                var btn = MakeMenuButton(_levelView.transform, label, Vector2.zero,
-                    new Vector2(0.5f + x, y),
-                    (UnityEngine.Events.UnityAction)(() => OnNightClicked(night)));
-                btn.interactable = unlocked;
+                var btn = MakeMenuButton(c, NightName(i), new Vector2(0f, -250f), new Vector2(0.5f, 0.5f),
+                    (UnityEngine.Events.UnityAction)(() => OnNightClicked(night)),
+                    MenuButtonRole.Primary, false, new Vector2(290f, 68f));
+                btn.interactable = i <= UnlockedNight;
                 _nightButtons[i] = btn;
 
                 // 独立于开局按钮：已解锁的夜晚可在局外慢慢读，不打断防守。
-                Text fragment = MakeLabel(_levelView.transform, unlocked ? StoryFragments.Night(i) : "……", 28,
-                    new Color(0.91f, 0.90f, 0.85f), new Vector2(0.5f + x, y - 0.115f),
-                    new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(414f, 132f));
+                Text fragment = MakeLabel(c, "……", UiTheme.SizeSmall + 2, UiTheme.Text,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 1f), new Vector2(0f, 68f), new Vector2(286f, 270f));
                 fragment.horizontalOverflow = HorizontalWrapMode.Wrap;
                 fragment.verticalOverflow = VerticalWrapMode.Truncate;
                 fragment.lineSpacing = 1.15f;
@@ -406,8 +430,15 @@ namespace NailongFNAF.UI
             }
 
             MakeMenuButton(_levelView.transform, "返回", Vector2.zero,
-                new Vector2(0.5f, 0.09f), OpenTitle);
+                new Vector2(0.5f, 0.08f), OpenTitle);
+
+            RefreshLevelButtons();
         }
+
+        // 选夜卡片上的可刷新元素（下标 = 夜序号）
+        private readonly Image[] _nightCards = new Image[NightCount];
+        private readonly Text[] _nightNumberTexts = new Text[NightCount];
+        private readonly Text[] _nightStatusTexts = new Text[NightCount];
 
         /// <summary>
         /// 自定义夜界面：四个敌人各一行，± 按钮调活动度（0 ~ 20），
@@ -428,68 +459,127 @@ namespace NailongFNAF.UI
         private void BuildCustomView()
         {
             _customView = MakeFullScreenPanel("CustomView", new Color(0f, 0f, 0f, 0f), _menuRoot.transform);
+            AddMenuVignette(_customView.transform);
 
-            MakeLabel(_customView.transform, "自定义夜", 50, new Color(0.95f, 0.95f, 0.95f),
-                new Vector2(0.5f, 0.90f), new Vector2(0.5f, 0.90f), new Vector2(0f, 0f), new Vector2(900f, 80f));
+            MakeLabel(_customView.transform, "自定义夜", UiTheme.SizeHeading + 4, UiTheme.Accent,
+                new Vector2(0.5f, 0.915f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(900f, 80f));
 
-            // 四列均分：中心在 0.5 左右对称分布
-            const float colSpread = 0.34f;   // 最左/最右列距中心多远
-            float[] colX = new float[EnemyIds.All.Length];
-
-            for (int i = 0; i < EnemyIds.All.Length; i++)
-            {
-                float t = EnemyIds.All.Length > 1
-                    ? (i / (float)(EnemyIds.All.Length - 1) - 0.5f) * 2f
-                    : 0f;
-
-                colX[i] = 0.5f + t * colSpread;
-            }
-
-            for (int i = 0; i < EnemyIds.All.Length; i++)
+            // 2026-12-15 改版：每只敌人一张卡片（名字 / 走哪边 / 立绘 / 等级 ± / 20 格进度条），
+            // 「返回」「开始」都收到底部操作栏 —— 旧版一个在左上一个在右下，鼠标要跑整屏。
+            // 四列：列距 0.205 × 1920 ≈ 394，卡片 360 宽。
+            int count = EnemyIds.All.Length;
+            for (int i = 0; i < count; i++)
             {
                 EnemyId id = EnemyIds.All[i];
-                float x = colX[i];
+                float x = 0.5f + (i - (count - 1) * 0.5f) * 0.205f;
 
-                // 名字
-                MakeLabel(_customView.transform, CustomEnemyName(id), 30, Color.white,
-                    new Vector2(x, 0.80f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(260f, 50f));
+                Image card = MakeMenuCard(_customView.transform, "CustomCard" + id,
+                    new Vector2(x, 0.55f), new Vector2(360f, 600f));
+                Transform c = card.transform;
+
+                // 名字 + 走哪边
+                MakeLabel(c, CustomEnemyName(id), 38, UiTheme.Text,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 255f), new Vector2(320f, 50f))
+                    .raycastTarget = false;
+                MakeLabel(c, CustomEnemySide(id), UiTheme.SizeSmall, UiTheme.TextDim,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 215f), new Vector2(320f, 34f))
+                    .raycastTarget = false;
 
                 // 立绘方框
-                MakeCustomPortrait(id, new Vector2(x, 0.63f));
+                MakeCustomPortrait(c, id, new Vector2(0f, 60f));
 
-                // A.I. Level
-                MakeLabel(_customView.transform, "A.I. Level", 22, new Color(0.85f, 0.85f, 0.88f),
-                    new Vector2(x, 0.44f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(220f, 36f));
+                // A.I. 等级
+                MakeLabel(c, "A.I. 等级", UiTheme.SizeSmall, UiTheme.TextDim,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -112f), new Vector2(220f, 34f))
+                    .raycastTarget = false;
 
                 // ⟨ 20 ⟩
-                MakeStepperButton(_customView.transform, "−",
-                    new Vector2(x - 0.055f, 0.36f), () => OnCustomStep(id, -1));
-                _customLevelTexts[(int)id] = MakeLabel(_customView.transform, "0", 40, Color.white,
-                    new Vector2(x, 0.36f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(100f, 60f));
-                MakeStepperButton(_customView.transform, "+",
-                    new Vector2(x + 0.055f, 0.36f), () => OnCustomStep(id, 1));
+                MakeStepperButton(c, "−", new Vector2(0.5f, 0.5f), new Vector2(-105f, -172f),
+                    () => OnCustomStep(id, -1));
+                _customLevelTexts[(int)id] = MakeLabel(c, "0", 52, UiTheme.Text,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -172f), new Vector2(120f, 64f));
+                _customLevelTexts[(int)id].raycastTarget = false;
+                MakeStepperButton(c, "+", new Vector2(0.5f, 0.5f), new Vector2(105f, -172f),
+                    () => OnCustomStep(id, 1));
+
+                // 进度条：底槽 + 横向填充（fillAmount = 等级 / 20）
+                MakeRule(c, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -240f),
+                    new Vector2(280f, 10f), new Color(1f, 1f, 1f, 0.08f));
+                Image fill = MakeRule(c, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -240f),
+                    new Vector2(280f, 10f), UiTheme.Text);
+                fill.type = Image.Type.Filled;
+                fill.fillMethod = Image.FillMethod.Horizontal;
+                fill.fillOrigin = (int)Image.OriginHorizontal.Left;
+                fill.fillAmount = 0f;
+                _customLevelBars[(int)id] = fill;
             }
 
-            // 底部难度图例（照原版那句 (0-2)easy (3-6)med …）
-            MakeLabel(_customView.transform, CustomDifficultyLegend(), 20,
-                new Color(0.78f, 0.78f, 0.82f),
-                new Vector2(0.36f, 0.14f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(900f, 40f));
+            // 预设：一键全部设成同一个数
+            MakeMenuButton(_customView.transform, "全部 0", Vector2.zero, new Vector2(0.38f, 0.19f),
+                () => OnCustomPreset(0), MenuButtonRole.Normal, false, new Vector2(240f, 60f));
+            MakeMenuButton(_customView.transform, "全部 10", Vector2.zero, new Vector2(0.50f, 0.19f),
+                () => OnCustomPreset(10), MenuButtonRole.Normal, false, new Vector2(240f, 60f));
+            MakeMenuButton(_customView.transform, "全部 20", Vector2.zero, new Vector2(0.62f, 0.19f),
+                () => OnCustomPreset(20), MenuButtonRole.Danger, false, new Vector2(240f, 60f));
 
-            // 右下 READY（= 开始）
-            MakeMenuButton(_customView.transform, "开始", Vector2.zero,
-                new Vector2(0.86f, 0.14f), OnCustomStartClicked);
-
-            // 左上返回
+            // 底部操作栏：返回（左）· 图例（中）· 开始（右）
             MakeMenuButton(_customView.transform, "返回", Vector2.zero,
-                new Vector2(0.10f, 0.92f), OpenTitle);
+                new Vector2(0.13f, 0.075f), OpenTitle);
+
+            Text legend = MakeLabel(_customView.transform, CustomDifficultyLegend(), UiTheme.SizeSmall,
+                UiTheme.TextDim,
+                new Vector2(0.5f, 0.075f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(900f, 40f));
+            legend.supportRichText = true;
+            legend.raycastTarget = false;
+
+            MakeMenuButton(_customView.transform, "开始", Vector2.zero,
+                new Vector2(0.87f, 0.075f), OnCustomStartClicked, MenuButtonRole.Primary);
 
             _customView.SetActive(false);
         }
 
-        /// <summary>四档难度图例，照原版那行字。</summary>
+        /// <summary>自定义夜每只敌人的进度条填充（下标 = (int)EnemyId）。</summary>
+        private readonly Image[] _customLevelBars = new Image[EnemyIds.All.Length];
+
+        /// <summary>自定义夜预设：四只全设成同一个等级。</summary>
+        private void OnCustomPreset(int level)
+        {
+            if (_customConfig == null)
+            {
+                _customConfig = CustomNightConfig.Load();
+            }
+
+            _customConfig.SetAll(level);
+            RefreshCustomLabels();
+        }
+
+        /// <summary>自定义夜卡片上的副标题：这只走哪边。</summary>
+        private static string CustomEnemySide(EnemyId id)
+        {
+            switch (id)
+            {
+                case EnemyId.Niulai:
+                    return "右门";
+                case EnemyId.Daishu:
+                    return "左门";
+                case EnemyId.Lulu:
+                    return "正门 · 手电筒";
+                case EnemyId.Nailong:
+                    return "偷电";
+                default:
+                    return string.Empty;
+            }
+        }
+
+        /// <summary>四档难度图例，照原版那行字；颜色和进度条一致（<see cref="UiTheme.ForDifficulty"/>）。</summary>
         private static string CustomDifficultyLegend()
         {
-            return "(0-2) 简单     (3-6) 中等     (7-12) 困难     (13-20) 极限";
+            string text = UiTheme.Hex(UiTheme.Text);
+            string accent = UiTheme.Hex(UiTheme.Accent);
+            string danger = UiTheme.Hex(UiTheme.Danger);
+            return "<color=" + text + ">(0-2) 简单     (3-6) 中等</color>     "
+                + "<color=" + accent + ">(7-12) 困难</color>     "
+                + "<color=" + danger + ">(13-20) 极限</color>";
         }
 
         /// <summary>
@@ -1095,12 +1185,22 @@ namespace NailongFNAF.UI
         /// <summary>标题页按钮文案：有存档就叫「继续永夜」，顺带报一下撑了多久。</summary>
         private void RefreshTitleButtons()
         {
-            // 自定义夜：通关隐藏夜才解锁，没解锁就灰着并把条件写在按钮上
+            // 故事模式：打到哪一夜了，挂个暗色小尾巴
+            if (_storyLabel != null)
+            {
+                _storyLabel.text = UnlockedNight > 0
+                    ? "故事模式  <size=26><color=" + UiTheme.Hex(UiTheme.TextDim) + ">进行到" + NightName(UnlockedNight) + "</color></size>"
+                    : "故事模式";
+            }
+
+            // 自定义夜：通关第 5 夜才解锁，没解锁就灰着并把条件写在按钮上
             if (_customButton != null && _customLabel != null)
             {
                 bool customUnlocked = CustomNightUnlocked;
                 _customButton.interactable = customUnlocked;
-                _customLabel.text = customUnlocked ? "自定义夜" : "自定义夜 · 未解锁";
+                _customLabel.text = customUnlocked
+                    ? "自定义夜"
+                    : "自定义夜  <size=26>· 通关" + NightName(NightCount - 1) + "解锁</size>";
             }
 
             if (_endlessLabel == null)
@@ -1372,7 +1472,40 @@ namespace NailongFNAF.UI
                 var label = btn.GetComponentInChildren<Text>();
                 if (label != null)
                 {
-                    label.text = NightName(i);
+                    label.text = unlocked ? "进入" : "未解锁";
+                }
+
+                // 卡片状态：已通关 / 当前（最远解锁的那一夜）/ 未解锁
+                bool cleared = i < UnlockedNight;
+                bool current = i == UnlockedNight;
+
+                if (_nightNumberTexts[i] != null)
+                {
+                    _nightNumberTexts[i].color = unlocked
+                        ? (current ? UiTheme.Accent : UiTheme.Text)
+                        : UiTheme.TextDisabled;
+                }
+
+                if (_nightStatusTexts[i] != null)
+                {
+                    _nightStatusTexts[i].text = cleared ? "已通关" : (current ? "— 今晚 —" : "未解锁");
+                    _nightStatusTexts[i].color = current ? UiTheme.Accent : UiTheme.TextDim;
+                }
+
+                if (_nightCards[i] != null)
+                {
+                    var outline = _nightCards[i].GetComponent<Outline>();
+                    if (outline != null)
+                    {
+                        outline.effectColor = current
+                            ? new Color(UiTheme.Accent.r, UiTheme.Accent.g, UiTheme.Accent.b, 0.85f)
+                            : UiTheme.PanelEdge;
+                        outline.effectDistance = current ? new Vector2(2f, -2f) : new Vector2(1f, -1f);
+                    }
+
+                    _nightCards[i].color = unlocked
+                        ? UiTheme.Panel
+                        : new Color(UiTheme.Panel.r, UiTheme.Panel.g, UiTheme.Panel.b, 0.55f);
                 }
             }
         }
@@ -2201,10 +2334,60 @@ namespace NailongFNAF.UI
             Image image = go.GetComponent<Image>();
             image.sprite = MakeRoundedSprite();
             image.type = Image.Type.Sliced;
-            image.color = new Color(0.085f, 0.11f, 0.16f, 1f);
+            image.color = UiTheme.Panel;
             var outline = go.AddComponent<Outline>();
-            outline.effectColor = new Color(0.42f, 0.49f, 0.61f, 0.55f);
+            outline.effectColor = UiTheme.PanelEdge;
             outline.effectDistance = new Vector2(1f, -1f);
+            return image;
+        }
+
+        /// <summary>
+        /// 菜单视图的暗角：四周压黑、中间透明，让画面像一块老显示器。
+        /// 复用开灯红脉冲那张边缘渐变贴图 —— 颜色乘成黑，只留它的 alpha。
+        /// </summary>
+        private void AddMenuVignette(Transform parent)
+        {
+            if (_menuVignetteSprite == null)
+            {
+                _menuVignetteSprite = MakeEdgeGlowSprite(128, 1.7f);
+            }
+
+            var go = new GameObject("Vignette", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            go.transform.SetParent(parent, false);
+            StretchToParent((RectTransform)go.transform);
+
+            var image = go.GetComponent<Image>();
+            image.sprite = _menuVignetteSprite;
+            image.color = new Color(0f, 0f, 0f, 0.9f);
+            image.raycastTarget = false;
+        }
+
+        private Sprite _menuVignetteSprite;
+
+        /// <summary>
+        /// 一行左对齐的标签（标题页那种靠左排版用）。
+        /// </summary>
+        private Text MakeLeftLabel(Transform parent, string content, int size, Color color,
+            Vector2 anchor, Vector2 dimensions)
+        {
+            Text text = MakeLabel(parent, content, size, color, anchor, new Vector2(0f, 0.5f),
+                Vector2.zero, dimensions);
+            text.alignment = TextAnchor.MiddleLeft;
+            text.raycastTarget = false;
+            return text;
+        }
+
+        /// <summary>一条细横线（装饰分隔）。</summary>
+        private Image MakeRule(Transform parent, Vector2 anchor, Vector2 pivot, Vector2 offset,
+            Vector2 size, Color color)
+        {
+            var go = new GameObject("Rule", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            go.transform.SetParent(parent, false);
+            PlaceRect((RectTransform)go.transform, anchor, pivot, offset, size);
+            var image = go.GetComponent<Image>();
+            image.sprite = _solidSprite;
+            image.color = color;
+            image.raycastTarget = false;
             return image;
         }
 
@@ -2249,89 +2432,97 @@ namespace NailongFNAF.UI
             return text;
         }
 
+        /// <summary>菜单按钮的默认尺寸（设计像素）。</summary>
+        private static readonly Vector2 MenuButtonSize = new Vector2(360f, 76f);
+
         /// <summary>
-        /// 菜单按钮。锚点由 <paramref name="anchor"/> 定（画布比例），offset 是相对锚点的偏移。
+        /// 菜单按钮 —— FNAF 式**文字菜单**（2026-12-15 起取代灰紫胶囊）：
+        /// 常态只有一行字；悬停时文字变亮、两侧闪出 &gt;&gt; &lt;&lt; 光标（见 <see cref="MenuButtonFx"/>）。
+        ///
+        /// 锚点由 <paramref name="anchor"/> 定（画布比例），offset 是相对锚点的偏移。
+        /// <paramref name="leftAligned"/> = true 时 pivot 在左边、文字靠左、只有左光标（标题页用）。
+        ///
+        /// ⚠️ 文字标签必须是**第一个** Text 子物体：好几处用
+        /// <c>GetComponentInChildren&lt;Text&gt;()</c> 拿它改字（选夜 / 结算 / 标题页）。
         /// </summary>
         private Button MakeMenuButton(Transform parent, string label, Vector2 offset, Vector2 anchor,
-            UnityEngine.Events.UnityAction onClick)
+            UnityEngine.Events.UnityAction onClick,
+            MenuButtonRole role = MenuButtonRole.Normal, bool leftAligned = false, Vector2? size = null)
         {
+            Vector2 dims = size ?? MenuButtonSize;
+
             var go = new GameObject("Button", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
             go.transform.SetParent(parent, false);
             var rect = (RectTransform)go.transform;
-            PlaceRect(rect, anchor, new Vector2(0.5f, 0.5f), offset, new Vector2(320f, 84f));
+            PlaceRect(rect, anchor, leftAligned ? new Vector2(0f, 0.5f) : new Vector2(0.5f, 0.5f), offset, dims);
 
+            // 底板：常态透明（只当点击区），悬停才微亮 —— 颜色由 MenuButtonFx 每帧写
             var image = go.GetComponent<Image>();
             image.sprite = MakeRoundedSprite();
-            image.color = new Color(0.22f, 0.22f, 0.28f, 0.98f);
+            image.type = Image.Type.Sliced;
+            image.color = Color.clear;
 
             var button = go.GetComponent<Button>();
             button.targetGraphic = image;
+            button.transition = Selectable.Transition.None;
             if (onClick != null)
             {
                 button.onClick.AddListener(onClick);
             }
 
-            image.type = Image.Type.Sliced;
-            SetMenuButtonColors(button);
-
-            var labelText = MakeLabel(go.transform, label, 32, new Color(1f, 0.96f, 0.85f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(320f, 84f));
+            // ① 文字（第一个 Text 子物体，见上面的 ⚠️）
+            var labelText = MakeLabel(go.transform, label, UiTheme.SizeButton, UiTheme.Text,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, dims);
             labelText.raycastTarget = false;
+            if (leftAligned)
+            {
+                RectTransform lr = labelText.rectTransform;
+                lr.anchorMin = Vector2.zero;
+                lr.anchorMax = Vector2.one;
+                lr.offsetMin = new Vector2(52f, 0f);
+                lr.offsetMax = Vector2.zero;
+                labelText.alignment = TextAnchor.MiddleLeft;
+            }
+
+            // ② 光标
+            Text cursorLeft = MakeLabel(go.transform, ">>", UiTheme.SizeButton - 4, Color.clear,
+                leftAligned ? new Vector2(0f, 0.5f) : new Vector2(0.5f, 0.5f),
+                leftAligned ? new Vector2(0f, 0.5f) : new Vector2(1f, 0.5f),
+                Vector2.zero, new Vector2(48f, dims.y));
+            cursorLeft.alignment = leftAligned ? TextAnchor.MiddleLeft : TextAnchor.MiddleRight;
+            cursorLeft.raycastTarget = false;
+
+            Text cursorRight = null;
+            if (!leftAligned)
+            {
+                cursorRight = MakeLabel(go.transform, "<<", UiTheme.SizeButton - 4, Color.clear,
+                    new Vector2(0.5f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(48f, dims.y));
+                cursorRight.alignment = TextAnchor.MiddleLeft;
+                cursorRight.raycastTarget = false;
+            }
+
+            var fx = go.AddComponent<MenuButtonFx>();
+            fx.Button = button;
+            fx.Plate = image;
+            fx.Label = labelText;
+            fx.CursorLeft = cursorLeft;
+            fx.CursorRight = cursorRight;
+            fx.Role = role;
+            fx.Centered = !leftAligned;
 
             return button;
         }
 
         /// <summary>
-        /// 圆角按钮贴图 —— 四个角按圆角半径挖成透明。
-        /// 用 9 宫格（border）拉伸，圆角不会糊。
+        /// 圆角按钮贴图（菜单共用一张，生成一次就缓存）。
+        ///
+        /// 以前每调一次就新建一张 Texture2D（5 处调用），而且 border 恰好等于圆角半径，
+        /// 截图里菜单按钮被拉成了「切角八边形」。现在直接复用游戏内按钮那张
+        /// 已验证正常的九宫格贴图（<see cref="GetButtonSprite"/>）。
         /// </summary>
-        private static Sprite MakeRoundedSprite()
+        private Sprite MakeRoundedSprite()
         {
-            const int size = 64;
-            const int radius = 14;
-
-            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
-            texture.name = "menu_rounded";
-            texture.wrapMode = TextureWrapMode.Clamp;
-            texture.filterMode = FilterMode.Bilinear;
-
-            var pixels = new Color32[size * size];
-            var cx = radius + 0.5f;
-            var cy = radius + 0.5f;
-
-            for (int y = 0; y < size; y++)
-            {
-                for (int x = 0; x < size; x++)
-                {
-                    // 四个角的圆角区域：离圆心 > radius 就透明
-                    bool corner = (x < radius && y < radius) || (x >= size - radius && y < radius)
-                        || (x < radius && y >= size - radius) || (x >= size - radius && y >= size - radius);
-
-                    byte alpha = 255;
-                    if (corner)
-                    {
-                        float dx = 0f, dy = 0f;
-                        if (x < radius && y < radius) { dx = x - cx; dy = y - cy; }
-                        else if (x >= size - radius && y < radius) { dx = x - (size - cx); dy = y - cy; }
-                        else if (x < radius && y >= size - radius) { dx = x - cx; dy = y - (size - cy); }
-                        else { dx = x - (size - cx); dy = y - (size - cy); }
-
-                        if (dx * dx + dy * dy > radius * radius)
-                        {
-                            alpha = 0;
-                        }
-                    }
-
-                    pixels[y * size + x] = new Color32(255, 255, 255, alpha);
-                }
-            }
-
-            texture.SetPixels32(pixels);
-            texture.Apply();
-
-            // border = 圆角半径，9 宫格拉伸时圆角不变形
-            return Sprite.Create(texture, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f),
-                100f, 0u, SpriteMeshType.FullRect, new Vector4(radius, radius, radius, radius));
+            return GetButtonSprite();
         }
     }
 }

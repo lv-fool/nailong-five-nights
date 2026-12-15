@@ -22,6 +22,9 @@ namespace NailongFNAF.Editor
             {
                 "NailongFNAF/UnlitTexture",
 
+                // 监控切换 / 标题页动态雪花屏：同时有 Resources/MonitorStaticMaterial.mat 兜底。
+                "NailongFNAF/MonitorStatic",
+
                 // 跳杀结束的红屏蔓延：PrototypeScene 用 Shader.Find 建材质，
                 // 不是靠场景里的材质引用 —— 不加进来发行版会被剔除，
                 // 结果跳杀结束后只有一片黑（shader 为 null 时只剩纯色兜底）。

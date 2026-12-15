@@ -193,6 +193,15 @@ namespace NailongFNAF.Gameplay
             get { return _elapsed; }
         }
 
+        /// <summary>
+        /// 调试 / 拍宣传片用：**暂时不让她自己出手**。
+        ///
+        /// 已经排进队列的 cue（包括 <see cref="ForceMonitorGrab"/> 强塞的那一次）
+        /// 照常演，只是不再按随机间隔自己闹。拍片模式要在一条连续镜头里
+        /// 控制她每一次出场的时机，随机插进来的手欠会毁掉那一条。
+        /// </summary>
+        public bool SuppressMischief { get; set; }
+
         /// <summary>玩家是不是正在跟她通话。通话期间她既不出手，也不算时间。</summary>
         public bool IsTalking
         {
@@ -240,7 +249,7 @@ namespace NailongFNAF.Gameplay
                 return;
             }
 
-            if (_elapsed >= _nextMischiefAt)
+            if (!SuppressMischief && _elapsed >= _nextMischiefAt)
             {
                 EmitMischief();
                 _mischiefCount++;
@@ -314,6 +323,25 @@ namespace NailongFNAF.Gameplay
             {
                 _finished = true;
             }
+        }
+
+        /// <summary>
+        /// 调试/拍宣传片用：立刻来一次「抢监控」。
+        /// 走的是和正常手欠完全一样的 cue 路径（ApplyNaibaoCue → 表现层），
+        /// 只是不用等随机间隔。只从 F1 面板调用。
+        /// </summary>
+        public void ForceMonitorGrab()
+        {
+            string line = PickGroup(NaibaoLines.KeyMonitor, 0, "monitor_", out string id);
+            _pending.Enqueue(new NaibaoCue
+            {
+                Action = NaibaoAction.MonitorGrab,
+                Pose = NaibaoPose.Peek,
+                Line = line,
+                LineId = id,
+                Seconds = MonitorGrabSeconds,
+            });
+            _mischiefCount++;
         }
 
         private void EmitMischief()
