@@ -609,13 +609,13 @@ namespace NailongFNAF.UI
         /// 用 Stare（正对镜头那张）—— 它最能代表「这只东西正看着你」，
         /// 也刚好是原版那屏的构图。素材缺失时退回 Idle，再缺就是一块暗色占位。
         /// </summary>
-        private void MakeCustomPortrait(EnemyId id, Vector2 anchor)
+        private void MakeCustomPortrait(Transform parent, EnemyId id, Vector2 anchor)
         {
             const float w = 168f;
             const float h = 188f;
 
             var go = new GameObject("Portrait", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-            go.transform.SetParent(_customView.transform, false);
+            go.transform.SetParent(parent, false);
 
             var rect = (RectTransform)go.transform;
             PlaceRect(rect, anchor, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(w, h));
@@ -677,12 +677,12 @@ namespace NailongFNAF.UI
         /// 所以这里只保留 Button 做视觉（hover / 按下变色），不接 onClick。
         /// </summary>
         private Button MakeStepperButton(Transform parent, string label, Vector2 anchor,
-            System.Action onRepeat)
+            Vector2 anchoredPos, System.Action onRepeat)
         {
             var go = new GameObject("Stepper", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
             go.transform.SetParent(parent, false);
             var rect = (RectTransform)go.transform;
-            PlaceRect(rect, anchor, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(64f, 64f));
+            PlaceRect(rect, anchor, new Vector2(0.5f, 0.5f), anchoredPos, new Vector2(64f, 64f));
 
             var image = go.GetComponent<Image>();
             image.sprite = MakeRoundedSprite();
