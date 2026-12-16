@@ -609,7 +609,7 @@ namespace NailongFNAF.UI
         /// 用 Stare（正对镜头那张）—— 它最能代表「这只东西正看着你」，
         /// 也刚好是原版那屏的构图。素材缺失时退回 Idle，再缺就是一块暗色占位。
         /// </summary>
-        private void MakeCustomPortrait(Transform parent, EnemyId id, Vector2 anchor)
+        private void MakeCustomPortrait(Transform parent, EnemyId id, Vector2 anchoredPos)
         {
             const float w = 168f;
             const float h = 188f;
@@ -618,7 +618,7 @@ namespace NailongFNAF.UI
             go.transform.SetParent(parent, false);
 
             var rect = (RectTransform)go.transform;
-            PlaceRect(rect, anchor, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(w, h));
+            PlaceRect(rect, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), anchoredPos, new Vector2(w, h));
 
             var image = go.GetComponent<Image>();
             image.sprite = MakeRoundedSprite();
