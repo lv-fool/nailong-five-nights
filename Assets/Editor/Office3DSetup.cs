@@ -610,7 +610,7 @@ namespace NailongFNAF.EditorTools
             }
             mesh.RecalculateBounds();
 
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshFilter>().sharedMesh = PersistQuadMesh(mesh, name);
             var mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterial = mat;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -1046,6 +1046,68 @@ namespace NailongFNAF.EditorTools
             return go;
         }
 
+        /// <summary>
+        /// 把程序生成的贴片网格（墙上的画 / 海报 / 蛛网 / 喇叭盘）存成 .asset 再挂上。
+        ///
+        /// ⚠️ 必须存：场景里内嵌的网格在 <see cref="BuildRuntimePrefab"/> 克隆成预制体时会变成
+        /// `m_Mesh: {fileID: 0}`（Unity 不能把场景对象引用写进预制体）。主游戏加载的是预制体 →
+        /// 一墙的画 / 蛛网 / 喇叭贴片全都不见了（2026-12-28 用户：「我墙上的画没了」）。
+        /// ProBuilder 的网格不受影响（它自带 ProBuilderMesh 数据，运行时会重建网格）。
+        /// </summary>
+        private static Mesh PersistQuadMesh(Mesh mesh, string assetName)
+        {
+            Directory.CreateDirectory(MeshDir);
+            string path = MeshDir + "/Quad_" + assetName + ".asset";
+
+            // 同名旧资产先删掉：重建时尺寸可能变了（例如改过画的大小）
+            if (AssetDatabase.LoadAssetAtPath<Mesh>(path) != null)
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
+
+            mesh.name = "Quad_" + assetName;
+            AssetDatabase.CreateAsset(mesh, path);
+            return mesh;
+        }
+
+        /// <summary>
+        /// 修复旧场景：把 Office3D 里「还嵌在场景里」的贴片网格逐个存成资产。
+        /// 已经存好的（重建之后）自动跳过。跑完要保存场景 + 重新 BuildRuntimePrefab。
+        /// </summary>
+        public static void PersistGeneratedQuadMeshes()
+        {
+            var root = GameObject.Find("Office3D");
+            if (root == null)
+            {
+                Debug.LogError("[Office3DSetup] 找不到 Office3D（先打开 Office3D.unity）");
+                return;
+            }
+
+            int saved = 0;
+            foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (mf.sharedMesh == null || EditorUtility.IsPersistent(mf.sharedMesh))
+                {
+                    continue;
+                }
+
+                // ProBuilder 的网格由 ProBuilderMesh 自己管，不用存
+                if (mf.GetComponent<UnityEngine.ProBuilder.ProBuilderMesh>() != null)
+                {
+                    continue;
+                }
+
+                mf.sharedMesh = PersistQuadMesh(mf.sharedMesh, mf.gameObject.name);
+                saved++;
+            }
+
+            var scene = EditorSceneManager.GetActiveScene();
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[Office3DSetup] 贴片网格已存成资产：" + saved + " 个");
+        }
+
         /// <summary>生成一张圆形贴图 Quad（法线朝 -z，面向玩家），用于风扇网罩。</summary>
         private static GameObject MakeDiscQuad(Transform parent, string name, Vector3 worldPos, float w, float h, string texFile)
         {
@@ -1056,7 +1118,7 @@ namespace NailongFNAF.EditorTools
 
             var mf = go.AddComponent<MeshFilter>();
             var mr = go.AddComponent<MeshRenderer>();
-            mf.sharedMesh = MakeDiscMesh(w, h, 32);
+            mf.sharedMesh = PersistQuadMesh(MakeDiscMesh(w, h, 32), name);
             mr.sharedMaterial = MatFromTex(texFile, unlit: true);
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = false;
@@ -1103,7 +1165,8 @@ namespace NailongFNAF.EditorTools
             go.transform.position = new Vector3(centerXY.x, centerXY.y, z);
             var mf = go.AddComponent<MeshFilter>();
             var mr = go.AddComponent<MeshRenderer>();
-            mf.sharedMesh = MakeRectMesh(w, h, faceNegZ ? Vector3.back : Vector3.forward);
+            mf.sharedMesh = PersistQuadMesh(
+                MakeRectMesh(w, h, faceNegZ ? Vector3.back : Vector3.forward), name);
             mr.sharedMaterial = MatFromTex(texFile, unlit: true);
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = false;
@@ -1149,7 +1212,7 @@ namespace NailongFNAF.EditorTools
             var mf = go.AddComponent<MeshFilter>();
             var mr = go.AddComponent<MeshRenderer>();
             // 本地 quad 宽沿本地 x（旋转后沿世界 z），高沿 y
-            mf.sharedMesh = MakeRectMesh(w, h, Vector3.back);
+            mf.sharedMesh = PersistQuadMesh(MakeRectMesh(w, h, Vector3.back), name);
             mr.sharedMaterial = MatFromTex(texFile, unlit);
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = false;
