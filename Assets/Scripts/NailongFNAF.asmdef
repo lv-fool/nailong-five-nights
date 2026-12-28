@@ -1,7 +1,9 @@
 {
     "name": "NailongFNAF",
     "rootNamespace": "NailongFNAF",
-    "references": [],
+    "references": [
+        "Unity.Postprocessing.Runtime"
+    ],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

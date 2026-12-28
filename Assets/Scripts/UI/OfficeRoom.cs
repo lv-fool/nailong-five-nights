@@ -19,6 +19,20 @@ namespace NailongFNAF.UI
     /// </summary>
     public class OfficeRoom : MonoBehaviour
     {
+        /// <summary>
+        /// 试验开关：true = 用 Office3D 的真实建模房间（Resources/Office3DModel）；
+        /// false = 回到旧的圆柱全景条。建模预制体缺失时自动退回圆柱全景。
+        /// </summary>
+        public static bool UseModeledRoom = true;
+
+        /// <summary>这一局实际用的是不是建模房间（预制体缺失时会是 false）。</summary>
+        public static bool IsUsingModeledRoom { get; private set; }
+
+        /// <summary>本实例是否真的建出了建模房间（即这个房间是不是 Office3D 而不是旧圆柱全景）。</summary>
+        public bool UsesModeledRoom { get { return _modeledRoom != null; } }
+
+        private const string ModeledRoomResource = "Office3DModel";
+
         // ⚠️ 这三个数必须和 tools/render_pano.py 的 YAW_MIN / YAW_MAX / SLOPE 一致，
         // 改一处必须改另一处，否则相机转到边缘会露出圆柱之外的空。
         private const float YawMin = -145f;
@@ -45,6 +59,7 @@ namespace NailongFNAF.UI
 
         private Camera _cam;
         private GameObject _shell;
+        private GameObject _modeledRoom;
         private float _appliedVFov = -1f;
 
         /// <summary>
@@ -59,9 +74,59 @@ namespace NailongFNAF.UI
         private void Awake()
         {
             EnsureCamera();
-            BuildPanorama();
-            BuildPosters();
+            IsUsingModeledRoom = false;
+            if (TryBuildModeledRoom())
+            {
+                IsUsingModeledRoom = true;
+                NaibaoPhoneProp.WorldPosition = NaibaoPhoneProp.ModeledWorldPosition;
+            }
+            else
+            {
+                NaibaoPhoneProp.WorldPosition = NaibaoPhoneProp.PanoramaWorldPosition;
+                BuildPanorama();
+                BuildPosters();
+            }
             SetPan(0f);
+        }
+
+        /// <summary>
+        /// 用 Office3D 的建模预制体替换圆柱全景。成功返回 true；没有预制体就返回 false，
+        /// 由 Awake 退回原来的圆柱全景（门 / 敌人 / 按钮的世界坐标都不用动）。
+        /// </summary>
+        private bool TryBuildModeledRoom()
+        {
+            if (!UseModeledRoom)
+            {
+                return false;
+            }
+
+            var prefab = Resources.Load<GameObject>(ModeledRoomResource);
+            if (prefab == null)
+            {
+                Debug.LogWarning("[奶龙] 缺建模房间 Resources/" + ModeledRoomResource +
+                                 "，先跑菜单「奶龙 / 美术 / 生成办公室 3D 运行用预制体」，这次退回圆柱全景");
+                return false;
+            }
+
+            _modeledRoom = Instantiate(prefab, transform);
+            _modeledRoom.name = "Office3DModel";
+            _modeledRoom.transform.localPosition = Vector3.zero;
+            _modeledRoom.transform.localRotation = Quaternion.identity;
+            _modeledRoom.transform.localScale = Vector3.one;
+
+            // Office3D 场景里的灯光 / 环境设置要一起带过来（Main 里本来没有灯）。
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.16f, 0.17f, 0.22f);
+            RenderSettings.fog = false;
+            RenderSettings.skybox = null;
+
+            // 让桌上那台小风扇的扇叶转起来（扇叶挂在 Fan/FanBlades 下）
+            var fan = _modeledRoom.transform.Find("SmallParts/Fan");
+            if (fan != null && fan.GetComponent<FanSpinner>() == null)
+            {
+                fan.gameObject.AddComponent<FanSpinner>();
+            }
+            return true;
         }
 
         /// <summary>

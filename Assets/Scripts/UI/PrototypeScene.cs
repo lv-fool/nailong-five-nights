@@ -377,22 +377,19 @@ namespace NailongFNAF.UI
         private const float TurnSmoothTime = 0.10f;
 
         /// <summary>
-        /// 鼠标映射的「跟手区间」半宽和中心死区 —— 具体算法在
-        /// <see cref="ViewPanMapping"/>（纯逻辑，有单元测试盯着）。
+        /// 鼠标映射的中心死区半宽 —— 具体算法在 <see cref="ViewPanMapping"/>（纯逻辑，有单元测试盯着）。
         ///
-        /// 为什么这两个数不能凭手感调：墙上的按钮跟着墙走，鼠标要靠「推过去」才能压住它。
-        /// 绝对线性映射下墙上的点滑得比鼠标快（见 <see cref="BuildWallButtons"/>），
-        /// 永远追不上。所以**饱和区**（推到那儿视角就不再变）是必需的，
-        /// 且饱和起点必须早于按钮满转时的屏幕 x。
+        /// 2026-12-28 用户定稿：「一旦越过判定线就完全转动，替代之前的跟随机制」，死区定在「五分之三」。
+        /// 半宽 0.30 → 鼠标在屏幕横向 20%~80%（正中 1152px）都不转头；越过 20% / 80% 判定线就
+        /// **直接满转**（±70°），没有按鼠标位置比例跟随的中间段（<see cref="ViewPanMapping.Map"/>
+        /// 只会返回 -1 / 0 / +1）。
         ///
-        /// ⚠️ 按钮满转时的屏幕 x 随窗口宽高比变 —— 窗口越宽水平视场越大、按钮越往中间跑
-        /// （实测 16:9 在 0.944，2.4:1 在 0.829，3.15:1 在 0.750）。
-        /// 当前饱和起点是 **0.75**（0.5 + 死区 0.10 + 活跃区 0.15），按钮压得住的窗口比到约 3.15:1。
+        /// ⚠️ 满转段是屏幕两侧各 20%（0.80~1，另一侧对称）。墙按钮满转时投影
+        /// x = 0.5 + 0.7892 / 宽高比（16:9 在 0.944、16:10 在 0.921、2:1 在 0.895）：
+        /// 落在满转段里就压得住、点得到。这个段够宽到约 2.6:1；
         /// 再宽就得把门往前挪、重渲全景（见 docs/04-设计决策.md）。
         /// </summary>
         private const float PanDeadZone = ViewPanMapping.DefaultDeadZone;
-
-        private const float PanActiveSpan = ViewPanMapping.DefaultSpan;
 
         /// <summary>
         /// 判「玩家在看哪一边」的 |_pan| 阈值。只有噜噜的手电筒在用（`IsShiningAtFront`）。
@@ -625,7 +622,7 @@ namespace NailongFNAF.UI
         private static readonly Color FlashlightOff = new Color(0.24f, 0.23f, 0.20f);
 
         /// <summary>手电筒照在正前方时，画面整体提亮的强度。</summary>
-        private const float FlashlightGlowAlpha = 0.52f;
+        private const float FlashlightGlowAlpha = 0.34f;
 
         // 按钮底图：填色 + 一圈接近纯白的描边。Image.color 一乘，描边就比底色亮一档
         private static readonly Color ButtonFace = new Color(0.76f, 0.76f, 0.79f);
@@ -1096,6 +1093,7 @@ namespace NailongFNAF.UI
             EnsureEnemyDirector();
             EnsureAudioManager();
             EnsureRoom();
+            ArtPostFx.Ensure();
 
             _font = Resources.Load<Font>(FontResourcePath);
             if (_font == null)
@@ -1344,10 +1342,9 @@ namespace NailongFNAF.UI
                 float width = Screen.width;
                 float x = width > 0f ? Input.mousePosition.x / width : 0.5f;
 
-                // 鼠标位置映射成转头量：中心一段**死区**（鼠标怎么晃都不动），
-                // 然后线性跟手，推到饱和点之后不再变。曲线在 ViewPanMapping 里，
-                // 有单元测试盯着，别在这儿临时调参。
-                _panTarget = ViewPanMapping.Map(x, PanDeadZone, PanActiveSpan);
+                // 鼠标位置映射成转头量：中心**死区**里恒为 0，一越过判定线就直接满转 ±1
+                // （±70°，没有线性跟手段）。映射在 ViewPanMapping 里，有单元测试盯着。
+                _panTarget = ViewPanMapping.Map(x, PanDeadZone);
             }
 
             // 缓动：吃掉鼠标的高频抖动（真正治手抖的是 ViewPanMapping 的死区，
@@ -2335,7 +2332,7 @@ namespace NailongFNAF.UI
             }
 
             bool shiningFront = gm.FlashlightOn && usable && gm.CurrentView == ViewSide.Front;
-            float target = shiningFront ? FlashlightGlowAlpha : 0f;
+            float target = shiningFront ? FlashlightGlowAlpha : 0f;   // 不可用 / 看监控 / 断电时淡出
 
             _flashlightGlowAlpha = Mathf.MoveTowards(_flashlightGlowAlpha, target,
                 Time.deltaTime * 5f);
@@ -2385,12 +2382,12 @@ namespace NailongFNAF.UI
                     {
                         ((RectTransform)_flashlightButton.transform).anchoredPosition = aiFlashPos;
                     }
+                }
 
-                    if (_flashlightGlow != null)
-                    {
-                        ((RectTransform)_flashlightGlow.transform).anchoredPosition =
-                            aiFlashPos + new Vector2(0f, 300f);
-                    }
+                // 光晕固定在屏幕正前方（画布中心），不是跟着手电筒跑
+                if (_flashlightGlow != null)
+                {
+                    ((RectTransform)_flashlightGlow.transform).anchoredPosition = Vector2.zero;
                 }
 
                 ApplyFlashlightVisuals(gm, usable);
@@ -2414,16 +2411,12 @@ namespace NailongFNAF.UI
                 {
                     ((RectTransform)_flashlightButton.transform).anchoredPosition = flashPos;
                 }
+            }
 
-                // 光斑跟着手电的世界点走 —— 从手电位置往外散，不是从屏幕中心。
-                // 稍微向上偏一点（按钮贴图是竖着的，灯头在图标上方）。
-                if (_flashlightGlow != null)
-                {
-                    // 光斑中心往上抬 —— 手电是往上照的，照的是正门那一片，
-                    // 不是照桌面。120px 让亮斑落在门框附近。
-                    ((RectTransform)_flashlightGlow.transform).anchoredPosition =
-                        flashPos + new Vector2(0f, 300f);
-                }
+            // 光晕固定在屏幕正前方（画布中心）—— 手电筒是朝前照的，不是照着桌面
+            if (_flashlightGlow != null)
+            {
+                ((RectTransform)_flashlightGlow.transform).anchoredPosition = Vector2.zero;
             }
 
             // 按住左/右 Ctrl 等同于按住底部那个按钮 —— 键盘玩家不用去够屏幕底部。
@@ -2439,7 +2432,7 @@ namespace NailongFNAF.UI
             }
 
             bool shiningFront = gm.FlashlightOn && usable && gm.CurrentView == ViewSide.Front;
-            float target = shiningFront ? FlashlightGlowAlpha : 0f;
+            float target = shiningFront ? FlashlightGlowAlpha : 0f;   // 不可用 / 看监控 / 断电时淡出
 
             _flashlightGlowAlpha = Mathf.MoveTowards(_flashlightGlowAlpha, target,
                 Time.deltaTime * 5f);
@@ -6688,8 +6681,7 @@ namespace NailongFNAF.UI
         /// <summary>
         /// 手机露不露面、亮不亮。
         ///
-        /// 「亮」的判据是**水平转角**：把相机朝向和「相机 → 手机」都压到水平面上量夹角，
-        /// 小于 <see cref="NaibaoPhoneProp.HighlightAngle"/> 度才算对上。
+        /// 「亮」的判据见 <see cref="IsPhoneHighlighted"/>：水平转角对上 **或** 鼠标悬在手机上。
         /// 不量垂直方向 —— 玩家只能左右转头、不能低头，手机摆在腰以下的桌沿上，
         /// 量三维夹角会永远差二十几度，那就永远亮不起来了。
         /// </summary>
@@ -6725,20 +6717,46 @@ namespace NailongFNAF.UI
                 _naibaoPhone.gameObject.SetActive(true);
             }
 
-            bool highlighted = false;
-            if (cam != null)
-            {
-                Vector3 toPhone = NaibaoPhoneProp.WorldPosition - cam.transform.position;
-                Vector3 flatToPhone = new Vector3(toPhone.x, 0f, toPhone.z);
-                Vector3 look = cam.transform.forward;
-                Vector3 flatLook = new Vector3(look.x, 0f, look.z);
-
-                float angle = Vector3.Angle(flatLook, flatToPhone);
-                highlighted = angle <= NaibaoPhoneProp.HighlightAngle;
-            }
+            bool highlighted = IsPhoneHighlighted(cam, Input.mousePosition);
 
             _naibaoPhoneHighlighted = highlighted;
             _naibaoPhone.SetHighlighted(highlighted);
+        }
+
+        /// <summary>
+        /// 手机此刻算不算「被盯上」：亮了才能点（见 <see cref="HandleNaibaoPhoneClick"/>）。
+        ///
+        /// 满足任意一条即可：
+        ///  1. **转头对准** —— 相机水平朝向与「相机→手机」的夹角 ≤ <see cref="NaibaoPhoneProp.HighlightAngle"/>；
+        ///  2. **鼠标悬在手机上** —— 光标落在手机的投影矩形里（<see cref="NaibaoPhoneProp.ContainsScreenPoint"/>）。
+        ///
+        /// ⚠️ 为什么必须加第 2 条（2026-12-28 用户反馈「点不到豆包手机了」）：
+        /// 镜头是跟着鼠标转的，鼠标每往右挪一点镜头就跟着转，手机在屏上的位置被带得往左跑
+        /// （跑得比鼠标快 5 倍左右）。要把镜头转到对准手机，鼠标得推到屏幕右侧 40% 以外，
+        /// 那时候手机早被镜头带到画面中间偏左，光标根本落不到手机上。
+        /// 死区加宽（现在半宽 0.30，死区 [0.20, 0.80]）、越线改成直接满转之后，这条「转头去对」的路彻底对不上了。
+        /// 死区里反而正好：镜头不动，鼠标可以稳稳停在手机的图案上，
+        /// 所以「鼠标悬在手机上 → 手机亮 + 出提示 → 点一下接通」才是玩家真正会做的动作。
+        /// </summary>
+        private bool IsPhoneHighlighted(Camera cam, Vector3 screenPoint)
+        {
+            if (cam == null || _naibaoPhone == null)
+            {
+                return false;
+            }
+
+            Vector3 toPhone = NaibaoPhoneProp.WorldPosition - cam.transform.position;
+            Vector3 flatToPhone = new Vector3(toPhone.x, 0f, toPhone.z);
+            Vector3 look = cam.transform.forward;
+            Vector3 flatLook = new Vector3(look.x, 0f, look.z);
+
+            float angle = Vector3.Angle(flatLook, flatToPhone);
+            if (angle <= NaibaoPhoneProp.HighlightAngle)
+            {
+                return true;
+            }
+
+            return _naibaoPhone.ContainsScreenPoint(cam, screenPoint);
         }
 
         /// <summary>把那行「点一下」的字摆到手机上方 —— 它是屏幕上的字，位置跟着世界里的手机走。</summary>
@@ -6773,10 +6791,13 @@ namespace NailongFNAF.UI
         /// <summary>
         /// 点手机接通。只认「已经点亮 + 鼠标真的落在手机上」——
         /// 免得玩家在屏幕右边乱点就接通了，那部手机也就不是屋里的东西了。
+        ///
+        /// 点亮 / 命中都用**这一帧**的相机和鼠标现算（<see cref="IsPhoneHighlighted"/>），
+        /// 不读上一帧缓存的 _naibaoPhoneHighlighted：鼠标刚移到手机上就点的那一下不会白点。
         /// </summary>
         private void HandleNaibaoPhoneClick(GameManager gm)
         {
-            if (!_naibaoPhoneHighlighted || _naibaoPhone == null || gm.NaibaoTalking || gm.MonitorUp)
+            if (_naibaoPhone == null || gm.NaibaoTalking || gm.MonitorUp)
             {
                 return;
             }
@@ -6792,6 +6813,11 @@ namespace NailongFNAF.UI
             }
 
             Camera cam = _room != null ? _room.Camera : null;
+            if (!IsPhoneHighlighted(cam, Input.mousePosition))
+            {
+                return;
+            }
+
             if (!_naibaoPhone.ContainsScreenPoint(cam, Input.mousePosition))
             {
                 return;
@@ -7594,11 +7620,11 @@ namespace NailongFNAF.UI
         /// <summary>
         /// 手电筒的光斑尺寸（画布逻辑像素）。
         ///
-        /// ⚠️ 原来这里是**全屏铺满**的径向渐变 —— 光是"从屏幕中心发散"，
-        /// 和桌面上的手电筒位置对不上（用户反馈「手电筒光的位置也固定」）。
-        /// 现在改成一块跟着手电世界点走的光斑，从手电的位置往外散。
+        /// 光晕是画布中心的一块径向渐变（中心亮、往外渐隐），位置固定为画布中心
+        /// （anchoredPosition = zero），不再跟着底部的手电图标走 —— 手电是朝正前方照的。
+        /// 只在「按住 + 朝正前方 + 还能操作」时淡入。
         /// </summary>
-        private static readonly Vector2 FlashlightGlowSize = new Vector2(1500f, 1250f);
+        private static readonly Vector2 FlashlightGlowSize = new Vector2(1900f, 1600f);
 
         private void BuildFlashlightGlow()
         {
@@ -7633,7 +7659,7 @@ namespace NailongFNAF.UI
         /// 配合 preserveAspect 不会拉变形。
         /// </summary>
         // 旋转 134° 后手电筒在框里「变细」，尺寸给大一点才醒目
-        private static readonly Vector2 FlashlightButtonSize = new Vector2(196f, 184f);
+        private static readonly Vector2 FlashlightButtonSize = new Vector2(300f, 282f);
 
         /// <summary>
         /// 图标的旋转角（度，正 = 逆时针）。
@@ -7643,6 +7669,8 @@ namespace NailongFNAF.UI
         /// </summary>
         private const float FlashlightIconRotation = -134f;
 
+        /// <summary>手电筒统一用底部这张 UI 图标（按住才亮），建模房间和旧圆柱全景都一样；
+        /// 桌上不再摆世界空间的手电贴画（已从 Office3D 场景/预制体移除）。</summary>
         private void BuildFlashlightButton()
         {
             _flashlightGroup = MakeGroup("FlashlightGroup");
@@ -7745,14 +7773,15 @@ namespace NailongFNAF.UI
         /// 位置贴着门框**外侧**：门洞世界偏航角 ±77°~103°，按钮世界点约 ±106.6°，
         /// 满转 70° 时投到屏幕 x ≈ 0.944（门框外沿在 0.854），正好紧挨着门框。
         ///
-        /// ⚠️ **必须靠 <see cref="ViewPanMapping"/> 那段饱和区才能点得到**：
+        /// ⚠️ **必须靠 <see cref="ViewPanMapping"/> 的满转段才能点得到**：
         /// 鼠标位置同时决定转头量，按钮又跟着墙走 —— 若映射是绝对线性的，鼠标每挪 1 单位，
         /// 墙上的点要滑 `1.09 × 满转角(rad) × sec²Δ` 单位（满转 70°、Δ=34° 时约 1.6），
-        /// 比鼠标快，**永远追不上**。饱和区里 `dx/dmouse = 0`，按钮就钉住不动了。
+        /// 比鼠标快，**永远追不上**。现在映射是「死区内不动、越线直接满转」，满转段里
+        /// 镜头固定 70°、`dx/dmouse = 0`，按钮就钉住不动了。
         ///
         /// ⚠️ 按钮满转时的屏幕 x 跟**窗口宽高比**强相关（视场越大它越往中间跑）：
-        /// 16:9 在 0.944、2.4:1 在 0.829、3.15:1 在 0.750。而当前饱和起点是 **0.75**
-        /// （0.5 + 死区 0.10 + 活跃区 0.15），窗口比宽过约 3.15:1 时鼠标推到边也压不住按钮。
+        /// 16:9 在 0.944、16:10 在 0.921、2:1 在 0.895、2.25:1 在 0.851。满转段从 **0.80**
+        /// 开始（死区半宽 0.30），所以宽高比到约 2.6:1 都还压得住按钮。
         /// 这不是配置问题，是「门开在座位旁边」的几何结果 —— 要彻底解决得把门往前挪、重渲全景。
         /// </summary>
         private void BuildWallButtons()

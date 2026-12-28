@@ -20,14 +20,23 @@ namespace NailongFNAF.UI
         /// <summary>Resources 里的路径（不带扩展名）。</summary>
         public const string ResourcePath = "NaibaoPhone/naibao_phone";
 
+        /// <summary>旧圆柱全景里的位置：底边压在全景画出来的桌沿线上。</summary>
+        public static readonly Vector3 PanoramaWorldPosition = new Vector3(0.24f, 1.02f, 0.00f);
+
+        /// <summary>
+        /// Office3D 建模房间里的位置：放到桌面右侧（原先手电筒摆的位置）、CRT 右上方与音箱左侧之间。
+        /// 手机直接立放在桌面上：中心 y = 桌面 0.80 + 半高 ≈ 0.93。
+        /// </summary>
+        public static readonly Vector3 ModeledWorldPosition = new Vector3(1.12f, 0.80f + 0.13f, 1.80f);
+
         /// <summary>
         /// 摆在桌上哪儿：世界坐标，米。相机在 (0, 1.30, −1.20)，朝 +z。
         /// 想挪位置就改这里（冒烟脚本也靠它把手机摆到正前方）。
         /// </summary>
-        public static Vector3 WorldPosition = new Vector3(0.24f, 1.02f, 0.00f);
+        public static Vector3 WorldPosition = ModeledWorldPosition;
 
         /// <summary>模型自身高 1 米，缩到 19 厘米。</summary>
-        public const float Scale = 0.19f;
+        public const float Scale = 0.24f;
 
         /// <summary>相机朝向和手机方向的夹角小于多少度算「转到它了」。</summary>
         public const float HighlightAngle = 15f;

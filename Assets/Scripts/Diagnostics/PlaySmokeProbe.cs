@@ -351,7 +351,9 @@ namespace NailongFNAF.Diagnostics
             else if (_step == 26 && elapsed > 34.0f)
             {
                 _step = 27;
-                SetPhonePosition(new Vector3(0.24f, 1.02f, 0.00f));
+                SetPhonePosition(NailongFNAF.UI.OfficeRoom.IsUsingModeledRoom
+                    ? NailongFNAF.UI.NaibaoPhoneProp.ModeledWorldPosition
+                    : NailongFNAF.UI.NaibaoPhoneProp.PanoramaWorldPosition);
             }
             else if (_step == 27 && elapsed > 34.8f)
             {
