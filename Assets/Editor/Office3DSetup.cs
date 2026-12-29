@@ -670,9 +670,13 @@ namespace NailongFNAF.EditorTools
         }
 
         /// <summary>
-        /// 墙上的画：后墙海报 + 儿童画。贴片只做装饰。
-        /// 白底儿童画只有 4 个角色，每个角色只留一张（原来 0..7 里 4..7 是 0..3 的重复，
-        /// 左右墙还各贴了两张重复的）—— 同一张画在办公室里只出现一次。
+        /// 墙上的画：后墙海报 + 8 张儿童画，外加左右侧墙各 2 张儿童画（共 15 片，只做装饰）。
+        ///
+        /// 2026-12-29 用户「按照办公室的样子对现在的办公室装修，即改造铁皮一样的墙壁」：
+        /// 照旧全景 `gen_placeholder_art.build_decals()` 的排法把整面「画墙」挂回来——
+        /// 之前只留了 4 张（0..3），门右侧那一簇和左右侧墙上的 4 张都空了，墙显得像铁皮。
+        /// 现在后墙 8 张、两侧墙各 2 张（侧墙贴图复用 4 张不同的儿童画，旧全景也这么复用）。
+        /// 坐标取自旧全景 DECALS 的世界坐标（u=x/v=y 或 u=z/v=y，单位米）。
         /// </summary>
         private static void BuildWallDecor(Transform parent)
         {
@@ -682,6 +686,48 @@ namespace NailongFNAF.EditorTools
             AddWallArtXY(parent, "Drawing_Front_1", -1.77f, 0.89f, 0.46f, 0.46f, "decal_draw_1.png");
             AddWallArtXY(parent, "Drawing_Front_2", -0.14f, 2.42f, 0.36f, 0.36f, "decal_draw_2.png");
             AddWallArtXY(parent, "Drawing_Front_3", 1.37f, 1.95f, 0.50f, 0.50f, "decal_draw_3.png");
+
+            // 门右侧那一簇（旧全景 DECALS 里 x 1.12..2.58 的四张），照旧位置摆
+            AddWallArtXY(parent, "Drawing_Front_4", 1.93f, 1.83f, 0.50f, 0.50f, "decal_draw_4.png");
+            AddWallArtXY(parent, "Drawing_Front_5", 1.39f, 1.39f, 0.50f, 0.50f, "decal_draw_5.png");
+            AddWallArtXY(parent, "Drawing_Front_6", 1.95f, 1.31f, 0.50f, 0.50f, "decal_draw_6.png");
+            AddWallArtXY(parent, "Drawing_Front_7", 2.41f, 1.63f, 0.34f, 0.34f, "decal_draw_7.png");
+
+            // 左右侧墙（门洞前面那截，z -0.40..0.76）：各两张，和旧全景一样
+            AddWallArtZY(parent, "Drawing_Left_0", -1f, -0.12f, 1.58f, 0.56f, 0.56f, "decal_draw_0.png");
+            AddWallArtZY(parent, "Drawing_Left_1", -1f, 0.53f, 1.69f, 0.46f, 0.46f, "decal_draw_2.png");
+            AddWallArtZY(parent, "Drawing_Right_0", 1f, -0.12f, 1.58f, 0.56f, 0.56f, "decal_draw_1.png");
+            AddWallArtZY(parent, "Drawing_Right_1", 1f, 0.53f, 1.69f, 0.46f, 0.46f, "decal_draw_3.png");
+        }
+
+        /// <summary>只重建墙上的画（WallDecor 下所有子物体 + 蛛网），写回场景并重生成运行用预制体。</summary>
+        public static void RebuildWallDecorInScene()
+        {
+            EnsureMaterials();
+            var root = GameObject.Find("Office3D");
+            if (root == null)
+            {
+                Debug.LogError("[Office3DSetup] 找不到 Office3D（先打开 Office3D.unity）");
+                return;
+            }
+
+            var decor = root.transform.Find("WallDecor");
+            if (decor == null) { Debug.LogError("[Office3DSetup] 缺 WallDecor"); return; }
+
+            for (int i = decor.childCount - 1; i >= 0; i--)
+            {
+                UnityEngine.Object.DestroyImmediate(decor.GetChild(i).gameObject);
+            }
+
+            BuildWallDecor(decor);
+            BuildCobwebs(decor);
+
+            var scene = EditorSceneManager.GetActiveScene();
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+            AssetDatabase.SaveAssets();
+            BuildRuntimePrefab();
+            Debug.Log("[Office3DSetup] WallDecor 已重建");
         }
 
         // ============================================================ 相机 + 灯光
@@ -790,6 +836,20 @@ namespace NailongFNAF.EditorTools
                 mat.SetColor("_Color", Color.white);
             }
 
+            // 墙：手绘灰泥，哑光。原来 0.25 的光滑度在吊灯下泛着金属高光（加上贴图被纵向拉长
+            // 的竖条），整面墙像一块铁皮 —— 2026-12-29 用户「改造铁皮一样的墙壁」。
+            // 光滑度压到 0.04（几乎全哑光）；再给一点很弱的自发光，把照不到灯的侧墙从死黑里
+            // 托起来一点，但不许托回亮灰（用户要「恐怖游戏那种阴暗的装饰」，所以只有 0.30）。
+            // 注意 Unity 的 _EmissionColor 是线性值：0.30 线性 ≈ sRGB 0.58，别调高。
+            if (name == "Mat_Wall")
+            {
+                mat.SetFloat("_Glossiness", 0.04f);
+                mat.EnableKeyword("_EMISSION");
+                mat.SetTexture("_EmissionMap", tex);
+                mat.SetColor("_EmissionColor", new Color(0.30f, 0.30f, 0.31f, 1f));
+                mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            }
+
             // 走廊：办公室的吊灯照不到门外，之前 Standard 材质只吃到环境光 → 门洞里是一片死黑，
             // 手电光晕打上去就成了一块带硬边的暗矩形。给走廊材质加一点自发光，让门洞里能看见
             // 走廊的墙和地面（像旧全景那样是暗蓝灰色的通道）。
@@ -834,6 +894,9 @@ namespace NailongFNAF.EditorTools
             return mat;
         }
 
+        /// <summary>墙上画纸的旧纸色调：偏暖、压暗，别在发霉的旧墙上白得发光。</summary>
+        private static readonly Color AgedPaperTint = new Color(0.62f, 0.58f, 0.50f, 1f);
+
         /// <summary>从已有的贴图（可能是全路径或 TexDir 下的文件名）取材质；相同贴图复用同一个材质。</summary>
         private static Material MatFromTex(string texFile, bool unlit = false, float gloss = 0.2f)
         {
@@ -842,7 +905,18 @@ namespace NailongFNAF.EditorTools
             string matName = "Mat_" + baseName + (unlit ? "_Unlit" : "");
             string path = MatDir + "/" + matName + ".mat";
             var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (mat != null) return mat;
+            bool isWallArt = matName.StartsWith("Mat_decal_");
+            if (mat != null)
+            {
+                if (isWallArt)
+                {
+                    // 墙面压暗成发霉的旧墙后，纯白的画纸会像自己发光一样刺眼 ——
+                    // 统一给墙上贴的画压一层「旧纸泛黄」的色调，融进阴暗的屋子（2026-12-29）。
+                    mat.SetColor("_Color", AgedPaperTint);
+                    EditorUtility.SetDirty(mat);
+                }
+                return mat;
+            }
             Directory.CreateDirectory(MatDir);
             var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(full);
             if (tex == null)
@@ -858,7 +932,7 @@ namespace NailongFNAF.EditorTools
             mat.mainTextureOffset = Vector2.zero;
             if (unlit)
             {
-                mat.SetColor("_Color", Color.white);
+                mat.SetColor("_Color", isWallArt ? AgedPaperTint : Color.white);
             }
             else
             {
@@ -1224,6 +1298,14 @@ namespace NailongFNAF.EditorTools
             // 原渲染器 DECALS 的「后墙」是带前门的那面（z=RZ1=+3.0，u=x,v=y）。
             // 我们把它贴在 WallFrontLeft/Right/Top 内表面，面向玩家（-z 方向），不镜像。
             var go = MakeDecalQuad(parent, name, new Vector2(cx, cy), RZ1 - 0.006f, w, h, TexDir + "/" + texFile, faceNegZ: true);
+        }
+
+        /// <summary>侧墙上的画（法线朝室内）。side &lt; 0 = 左墙（x=RX0，法线 +x）；side &gt; 0 = 右墙（x=RX1，法线 -x）。</summary>
+        private static void AddWallArtZY(Transform parent, string name, float side, float cz, float cy,
+            float w, float h, string texFile)
+        {
+            float x = side < 0f ? RX0 + 0.006f : RX1 - 0.006f;
+            MakeWallQuad(parent, name, x, cy, cz, w, h, TexDir + "/" + texFile, side < 0f ? 1f : -1f);
         }
 
     }

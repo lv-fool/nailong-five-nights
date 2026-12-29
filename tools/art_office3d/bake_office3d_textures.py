@@ -55,6 +55,25 @@ def to_image(arr):
     return Image.fromarray((np.clip(arr, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8), "RGB")
 
 
+def periodic_cloud(shape, seed, sigma):
+    """在整张图上生成「首尾相接」的平滑云状噪声（零均值、单位方差）。
+
+    做法：白噪声 → 频域高斯低通 → 逆 FFT。因为是频域相乘，结果在水平和竖直方向
+    都严格周期，平铺时接缝处没有突变；而且不是镜像，不会出现左右对称的迷彩花纹。
+    sigma 越大，斑块越大（单位：像素）。
+    """
+    rng = np.random.default_rng(seed)
+    h, w = shape
+    noise = rng.standard_normal((h, w)).astype(np.float32)
+    fy = np.fft.fftfreq(h)[:, None]
+    fx = np.fft.rfftfreq(w)[None, :]
+    filt = np.exp(-2.0 * (np.pi * sigma) ** 2 * (fx * fx + fy * fy)).astype(np.float32)
+    out = np.fft.irfft2(np.fft.rfft2(noise) * filt, s=(h, w)).astype(np.float32)
+    out -= out.mean()
+    out /= out.std() + 1e-6
+    return out
+
+
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     wall = load("wall")
@@ -93,20 +112,97 @@ def main():
         col = sample(texkey, u / tile_u, v / tile_u) * np.asarray(tint, np.float32)
         return col
 
-    # 墙（含墙脚墙裙 0.62m）：一张 400×200 的小图，Unity 里靠 UV 缩放重复即可。
-    W, H = 400, 200
+    # 墙（含墙脚墙裙 0.62m）：一张 1024×1332 = 2m 宽 × 2.6m 高，横竖同像素密度（512px/m）。
+    # ⚠️ 旧版是 400×200：2m 宽给 400px、2.6m 高只给 200px → 竖向被拉长 2.6 倍，
+    # 手绘墙纸的水渍全被扯成竖条，3D 灯光一打就像一块「拉丝铁皮」（2026-12-29 用户反馈）。
+    # 2026-12-29 第二轮（用户：「就是恐怖游戏那种阴暗的装饰」）：整体压成发霉的暗绿灰，
+    # 叠上无缝的潮湿霉斑、从天花板往下淌的水痕、墙裙上沿的陈年污垢，把墙面做成老恐怖片里
+    # 那种阴暗、脏旧、湿冷的墙 —— 不再是亮灰白的斑块。
+    W, H = 1024, 1332
     # 以 1 个 2m 周期宽、2.6m 高为一张（u 0..2m, v 0..2.6m）
-    wall_arr = np.zeros((H, W, 3), np.float32)
     us = (np.arange(W, dtype=np.float32) + 0.5) / W * 2.0
     vs_top = (1.0 - (np.arange(H, dtype=np.float32) + 0.5) / H) * 2.6  # v=0 底
     uu = us[None, :]
     vv = vs_top[:, None]
-    wall_arr[:] = sample(wall, uu / 2.0, vv / 2.0) * WALL_TINT
+
+    # —— 底：手绘剥落墙纸，压暗并偏冷绿（发霉的旧墙）
+    plaster = sample(wall, uu / 2.0, vv / 2.0) * np.array([0.24, 0.265, 0.245], np.float32)
+
+    # —— 潮湿/霉斑：三档尺度的无缝云噪声
+    damp = periodic_cloud((H, W), seed=23, sigma=58.0)     # 大块深浅（墙被潮气浸透的印子）
+    mott = periodic_cloud((H, W), seed=37, sigma=9.0)      # 细碎斑驳
+    mold = periodic_cloud((H, W), seed=71, sigma=26.0)     # 霉斑集中区
+    plaster = plaster * (1.0 + 0.22 * np.clip(damp, -2.2, 2.2))[..., None]
+    plaster = plaster * (1.0 + 0.10 * np.clip(mott, -2.0, 2.0))[..., None]
+    # 霉：越靠近天花板越重，颜色压向黑绿
+    height_t = np.clip(vv / 2.6, 0.0, 1.0)
+    mold_amt = np.clip((mold - 0.10) * 0.95, 0.0, 1.0) * (0.34 + 0.66 * height_t)
+    mold_col = np.array([0.022, 0.030, 0.018], np.float32)
+    plaster = plaster * (1.0 - 0.66 * mold_amt)[..., None] + mold_col * (0.66 * mold_amt)[..., None]
+
+    # —— 水渍：从天花板往下淌的暗色水痕（竖向、粗细不一、微微弯曲），
+    #    以及少数从墙面中段（裂缝处）往下渗的短水痕。x 方向取模 → 左右接缝无缝。
+    rng = np.random.default_rng(20261229)
+    xs = np.arange(W, dtype=np.float32)[None, :]
+    ys = np.arange(H, dtype=np.float32)[:, None]
+    streak = np.zeros((H, W), np.float32)
+
+    def add_drip(x0, y0, length, width, strength, wobble, phase):
+        t = (ys - y0) / length
+        mask_y = (t >= 0.0) & (t <= 1.0)
+        tt = np.clip(t, 0.0, 1.0)
+        fade = (1.0 - tt) ** 1.6 * np.minimum(1.0, tt * 18.0)   # 顶端淡入、往下渐隐
+        center = x0 + wobble * np.sin(tt * 9.0 + phase) + wobble * 0.4 * np.sin(tt * 23.0 + phase * 1.7)
+        dx = np.abs(((xs - center + W * 0.5) % W) - W * 0.5)
+        ww = width * (0.75 + 0.55 * tt)                          # 往下流略微变宽
+        core = np.exp(-(dx / ww) ** 2)
+        halo = np.exp(-(dx / (ww * 3.2)) ** 2) * 0.22
+        streak[:] += np.where(mask_y, (core + halo) * fade * strength, 0.0).astype(np.float32)
+
+    for _ in range(22):
+        add_drip(rng.uniform(0.0, W), rng.uniform(-0.02, 0.06) * H, rng.uniform(0.30, 0.86) * H,
+                 rng.uniform(3.0, 10.0), rng.uniform(0.16, 0.46), rng.uniform(1.5, 8.0), rng.uniform(0, 6.28))
+    for _ in range(12):
+        add_drip(rng.uniform(0.0, W), rng.uniform(0.22, 0.60) * H, rng.uniform(0.10, 0.36) * H,
+                 rng.uniform(2.0, 6.0), rng.uniform(0.12, 0.30), rng.uniform(0.8, 5.0), rng.uniform(0, 6.28))
+    streak = np.clip(streak, 0.0, 1.0)
+    plaster = plaster * (1.0 - 0.80 * streak)[..., None]
+
+    # —— 墙裙上方：陈年污垢积在腰线上（一条发暗的潮气带）
+    damp_band = np.exp(-np.maximum(vv - G.BAND_H, 0.0) / 0.16) * (vv >= G.BAND_H)
+    plaster = plaster * (1.0 - 0.30 * damp_band)[..., None]
+    # —— 靠近天花板的烟熏/阴影
+    top_shade = np.exp(-(2.6 - vv) / 0.22)
+    plaster = plaster * (1.0 - 0.42 * top_shade)[..., None]
+    plaster = np.clip(plaster, 0.0, 1.0)
+
+    # —— 墙脚墙裙：同样旧、脏、暗的棋盘砖
     band_mask = vv < G.BAND_H
-    band = sample(floor, uu / 0.30, vv / 0.30) * BAND_TINT
-    wall_arr = np.where(band_mask[..., None], band, wall_arr)
+    band = sample(floor, uu / 0.30, vv / 0.30) * BAND_TINT * 0.66
+    band = band * (1.0 + 0.16 * np.clip(damp, -2.0, 2.0))[..., None]
+    band = band * (1.0 + 0.10 * np.clip(mott, -2.0, 2.0))[..., None]
+    floor_dirt = 1.0 - 0.42 * np.clip(1.0 - vv / G.BAND_H, 0.0, 1.0) ** 1.5   # 越靠地面越脏
+    band = band * floor_dirt[..., None]
+    band = band * (1.0 - 0.62 * streak)[..., None]                            # 水痕也流到墙裙上
+    band = band * (1.0 - 0.35 * mold_amt)[..., None]
+
+    # 墙裙上沿：一条深色木腰线（上缘一点反光，下面一道窄影落在墙裙上）
+    rail_top = G.BAND_H
+    rail_h = 0.045
+    rail = (vv > rail_top - rail_h) & (vv <= rail_top)
+    rail_t = np.clip((vv - (rail_top - rail_h)) / rail_h, 0.0, 1.0)          # 0 底 → 1 顶
+    rail_shade = 0.055 + 0.10 * rail_t ** 3
+    rail_col = rail_shade[..., None] * np.array([1.0, 0.86, 0.72], np.float32)
+    rail_col = np.broadcast_to(rail_col, (H, W, 3))
+    under = (vv <= rail_top - rail_h) & (vv > rail_top - rail_h - 0.05)
+    under_t = np.clip(1.0 - (vv - (rail_top - rail_h - 0.05)) / 0.05, 0.0, 1.0)
+    band = band * np.where(under, 1.0 - 0.50 * under_t, 1.0)[..., None]
+    band = np.where(rail[..., None], rail_col, band)
+
+    wall_arr = np.where(band_mask[..., None], band, plaster)
+    wall_arr = np.clip(wall_arr, 0.0, 1.0)
     to_image(wall_arr).save(os.path.join(OUT_DIR, "wall.png"))
-    print("wall.png", wall_arr.shape)
+    print("wall.png", wall_arr.shape, "mean", (wall_arr.mean(axis=(0, 1)) * 255).round(1))
 
     # 地板：黑白棋盘砖原图按 0.80m 周期平铺，色调 FLOOR_TINT（每张 = 1 个周期 0.8m）
     f_n = 256
