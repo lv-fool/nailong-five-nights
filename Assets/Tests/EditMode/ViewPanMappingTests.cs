@@ -132,5 +132,68 @@ namespace NailongFNAF.Tests
             Assert.AreEqual(0f, ViewPanMapping.Map(0.9f, 0.5f), Epsilon);
             Assert.AreEqual(0f, ViewPanMapping.Map(0f, 0.5f), Epsilon);
         }
+        // ── 设置页的鼠标灵敏度（2026-12-30 从 occluder-v2 移植回来）──
+        // 主线映射只有「死区 / 满转」两段，灵敏度调的是判定线离中心多远：
+        //   EffectiveDeadZone(0.30, s) = 0.30 / s（夹到最大 0.45）。
+        // 三个必须守住的性质：默认 1.0 手感不变；越灵敏越早满转；鼠标推到边永远转得动。
+
+        [Test]
+        public void 灵敏度一保持原死区()
+        {
+            Assert.AreEqual(DeadZone, ViewPanMapping.EffectiveDeadZone(DeadZone, 1f), Epsilon);
+            Assert.AreEqual(ViewPanMapping.Map(0.85f, DeadZone),
+                ViewPanMapping.Map(0.85f, DeadZone, 1f), Epsilon);
+        }
+
+        [Test]
+        public void 调高灵敏度判定线更靠中间()
+        {
+            float normal = ViewPanMapping.EffectiveDeadZone(DeadZone, 1f);
+            float fast = ViewPanMapping.EffectiveDeadZone(DeadZone, 1.5f);
+            float fastest = ViewPanMapping.EffectiveDeadZone(DeadZone, 2f);
+
+            Assert.Less(fast, normal);
+            Assert.Less(fastest, fast);
+            Assert.AreEqual(0.20f, fast, Epsilon);
+            Assert.AreEqual(0.15f, fastest, Epsilon);
+        }
+
+        [Test]
+        public void 调低灵敏度判定线更靠边但推到底仍能满转()
+        {
+            float slow = ViewPanMapping.EffectiveDeadZone(DeadZone, 0.5f);
+            Assert.Greater(slow, DeadZone);
+            Assert.AreEqual(0.45f, slow, Epsilon);
+
+            // 判定线外移之后，原来刚过 0.30 的位置不再转头……
+            Assert.AreEqual(0f, ViewPanMapping.Map(0.5f + 0.31f, DeadZone, 0.5f), Epsilon);
+            // ……但推到屏幕最边上还是必须满转（墙按钮 / 门按钮都在边上）
+            Assert.AreEqual(1f, ViewPanMapping.Map(1f, DeadZone, 0.5f), Epsilon);
+            Assert.AreEqual(-1f, ViewPanMapping.Map(0f, DeadZone, 0.5f), Epsilon);
+        }
+
+        [Test]
+        public void 灵敏度越界被夹回合法范围()
+        {
+            Assert.AreEqual(ViewPanMapping.EffectiveDeadZone(DeadZone, 2f),
+                ViewPanMapping.EffectiveDeadZone(DeadZone, 99f), Epsilon);
+            Assert.AreEqual(ViewPanMapping.EffectiveDeadZone(DeadZone, 0.5f),
+                ViewPanMapping.EffectiveDeadZone(DeadZone, -5f), Epsilon);
+        }
+
+        [Test]
+        public void 任何灵敏度下映射仍只有负一零正一()
+        {
+            foreach (float sensitivity in new[] { 0.5f, 0.8f, 1f, 1.5f, 2f })
+            {
+                for (float x = 0f; x <= 1.0001f; x += 0.01f)
+                {
+                    float pan = ViewPanMapping.Map(x, DeadZone, sensitivity);
+                    float abs = pan < 0f ? -pan : pan;
+                    Assert.IsTrue(abs == 0f || abs == 1f,
+                        "s=" + sensitivity + " x=" + x + " pan=" + pan);
+                }
+            }
+        }
     }
 }

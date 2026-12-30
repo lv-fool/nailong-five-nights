@@ -64,5 +64,51 @@ namespace NailongFNAF.UI
         {
             return Map(mouseX01, DefaultDeadZone);
         }
+
+        /// <summary>灵敏度下限（设置菜单里的最小档）。</summary>
+        public const float MinSensitivity = 0.5f;
+
+        /// <summary>灵敏度上限（设置菜单里的最大档）。</summary>
+        public const float MaxSensitivity = 2f;
+
+        /// <summary>设置菜单一步加 / 减多少灵敏度。</summary>
+        public const float SensitivityStep = 0.1f;
+
+        /// <summary>
+        /// 把「设置页的鼠标灵敏度」折成实际生效的死区半宽。
+        ///
+        /// 主线的映射只有「死区 / 满转」两段（没有线性跟随段可掰弯），
+        /// 所以灵敏度调的是**判定线离中心多远**：
+        ///   · s &gt; 1 → 判定线更靠中间（0.30 → 0.15 @ 2.0×），轻轻一移就满转，更灵敏；
+        ///   · s &lt; 1 → 判定线更靠边（0.30 → 0.45 @ 0.5×），要推到屏幕边缘附近才转，更稳。
+        /// 上限 0.45 是为了永远留出屏幕两侧各 5% 的满转段 —— 再大鼠标推到边也转不动了。
+        /// 灵敏度 = 1 时原样返回 deadZone，默认手感不变。
+        /// </summary>
+        public static float EffectiveDeadZone(float deadZone, float sensitivity)
+        {
+            if (sensitivity < MinSensitivity)
+            {
+                sensitivity = MinSensitivity;
+            }
+            else if (sensitivity > MaxSensitivity)
+            {
+                sensitivity = MaxSensitivity;
+            }
+
+            if (deadZone <= 0f || sensitivity == 1f)
+            {
+                return deadZone;
+            }
+
+            float scaled = deadZone / sensitivity;
+            const float MaxDeadZone = 0.45f;
+            return scaled > MaxDeadZone ? MaxDeadZone : scaled;
+        }
+
+        /// <summary>带灵敏度的映射：先按灵敏度折算死区，再走两段式映射。</summary>
+        public static float Map(float mouseX01, float deadZone, float sensitivity)
+        {
+            return Map(mouseX01, EffectiveDeadZone(deadZone, sensitivity));
+        }
     }
 }

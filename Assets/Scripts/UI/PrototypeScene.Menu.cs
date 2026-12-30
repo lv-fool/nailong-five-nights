@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using NailongFNAF.Audio;
 using NailongFNAF.Core;
 using NailongFNAF.Gameplay;
 using UnityEngine;
@@ -72,6 +73,15 @@ namespace NailongFNAF.UI
         private GameObject _pauseView;
         private GameObject _customView;
         private GameObject _achvView;
+        private GameObject _settingsView;
+
+        // 设置页：后处理开关 / 强度 / 画质 / 灵敏度 / 音量 / 显示比例的显示文字
+        private Text _settingsPostText;
+        private Text _settingsIntensityText;
+        private Text _settingsQualityText;
+        private Text _settingsSensitivityText;
+        private Text _settingsVolumeText;
+        private Text _settingsDisplayAspectText;
 
         // 自定义夜界面：每只敌人一行的活动度数字（下标 = (int)EnemyId）
         private readonly Text[] _customLevelTexts = new Text[EnemyIds.All.Length];
@@ -156,7 +166,7 @@ namespace NailongFNAF.UI
 
         private void BuildMenu()
         {
-            _menuRoot = MakeFullScreenPanel("MenuRoot", new Color(0.02f, 0.02f, 0.03f, 1f), _canvas.transform);
+            _menuRoot = MakeFullScreenPanel("MenuRoot", new Color(0.02f, 0.02f, 0.03f, 1f), UiParent);
             _menuRoot.transform.SetAsLastSibling();
 
             BuildTitleView();
@@ -165,6 +175,7 @@ namespace NailongFNAF.UI
             BuildAchievementsView();
             BuildEndView();
             BuildPauseView();
+            BuildSettingsView();
 
             OpenTitle();
         }
@@ -333,6 +344,11 @@ namespace NailongFNAF.UI
                 new Vector2(left, 0.31f), OnAchievementsClicked, MenuButtonRole.Normal, true, wide);
             MakeMenuButton(_titleView.transform, "退出", Vector2.zero,
                 new Vector2(left, 0.22f), OnQuitClicked, MenuButtonRole.Normal, true, wide);
+
+            // 设置：放在右上角，不挤占主按钮的纵向节奏。
+            // ⚠️ 锚点 0.86 是按 4:3 安全区宽度（1440）量的：右沿 0.86 + 160/1440 ≈ 0.97 不越界。
+            MakeMenuButton(_titleView.transform, "设置", Vector2.zero,
+                new Vector2(0.86f, 0.945f), OnSettingsClicked, MenuButtonRole.Normal, false, new Vector2(320f, 76f));
 
             MakeLeftLabel(_titleView.transform, "撑过 12 点到 6 点。鼠标看左右、升起监控、关门开灯、按手电筒。",
                 UiTheme.SizeSmall, UiTheme.TextDim, new Vector2(left, 0.07f), new Vector2(1300f, 40f));
@@ -675,7 +691,16 @@ namespace NailongFNAF.UI
         /// ⚠️ 刻意**不用** Button.onClick：连发要靠 <see cref="RepeatButton"/>，
         /// 而它按下时自己会走一格。两个都挂上就会「按一次加两格」，
         /// 所以这里只保留 Button 做视觉（hover / 按下变色），不接 onClick。
+        ///
+        /// 设置页的 ± 按钮（2026-11-17 从 occluder-v2 移植回来）用的是旧签名：
+        /// 锚点直接当位置、没有 anchoredPos 偏移。留个重载，两边都别改调用方式。
         /// </summary>
+        private Button MakeStepperButton(Transform parent, string label, Vector2 anchor,
+            System.Action onRepeat)
+        {
+            return MakeStepperButton(parent, label, anchor, Vector2.zero, onRepeat);
+        }
+
         private Button MakeStepperButton(Transform parent, string label, Vector2 anchor,
             Vector2 anchoredPos, System.Action onRepeat)
         {
@@ -888,7 +913,7 @@ namespace NailongFNAF.UI
             // AudioSource 和 VideoPlayer 都不会播放。挂 canvas 上则随调随响，
             // 「离开结算页就停」由 StopEndQuoteVoice() 负责。
             var voiceGo = new GameObject("EndQuoteVoice");
-            voiceGo.transform.SetParent(_canvas.transform, false);
+            voiceGo.transform.SetParent(UiParent, false);
             _endQuoteAudio = voiceGo.AddComponent<AudioSource>();
             _endQuoteAudio.playOnAwake = false;
             _endQuoteAudio.loop = false;
@@ -1331,6 +1356,11 @@ namespace NailongFNAF.UI
                 _pauseView.SetActive(false);
             }
 
+            if (_settingsView != null)
+            {
+                _settingsView.SetActive(false);
+            }
+
             _paused = false;
             _savedToastTimer = 0f;
             RefreshTitleButtons();
@@ -1348,6 +1378,325 @@ namespace NailongFNAF.UI
             ResetDawn();
         }
 
+        // ---------------------------------------------------------------
+        // 设置页（2026-11-14 在 occluder-v2 上做的，2026-12-30 移植回主线）
+        //
+        // 六项：氛围后处理 开/关、后处理强度、画质、鼠标灵敏度、主音量、显示比例。
+        // 全部落 PlayerPrefs；后处理走主线的 ArtPostFx（PPSv2），不是 occluder-v2 的 ScreenPostFx。
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// 设置页：氛围后处理开关 / 强度 / 画质 / 灵敏度 / 音量 / 显示比例。
+        ///
+        /// 画质只放低 / 中 / 高三档（QualitySettings 1 / 2 / 3）。
+        /// 关闭后处理 = 整个 Volume 权重归零，一点不跑。
+        ///
+        /// ⚠️ 左侧标签的宽度**按安全区比例**给（<see cref="SettingsLabelWidthRatio"/>），
+        /// 不写死像素：4:3 下安全区只有 1440 宽，固定宽度会往左压出画面。
+        /// </summary>
+        private void BuildSettingsView()
+        {
+            _settingsView = MakeFullScreenPanel("SettingsView",
+                new Color(0.02f, 0.02f, 0.03f, 0.96f), _menuRoot.transform);
+            AddMenuVignette(_settingsView.transform);
+
+            MakeLabel(_settingsView.transform, "设置", 52, UiTheme.Accent,
+                new Vector2(0.5f, 0.84f), new Vector2(0.5f, 0.84f),
+                Vector2.zero, new Vector2(900f, 90f));
+
+            MakeLabel(_settingsView.transform, "画面与声音", 26, UiTheme.TextDim,
+                new Vector2(0.5f, 0.77f), new Vector2(0.5f, 0.77f),
+                Vector2.zero, new Vector2(900f, 50f));
+
+            // ── 氛围后处理 开 / 关 ──
+            MakeSettingsLabel("氛围后处理", 0.72f);
+            _settingsPostText = MakeSettingsValueButton("开", 0.72f, OnTogglePostFx)
+                .GetComponentInChildren<Text>();
+
+            // ── 后处理强度 ──
+            MakeSettingsLabel("后处理强度", 0.63f);
+            MakeStepperButton(_settingsView.transform, "-", new Vector2(0.545f, 0.63f),
+                () => OnStepPostIntensity(-1));
+            _settingsIntensityText = MakeLabel(_settingsView.transform, "85%", 32,
+                UiTheme.Accent,
+                new Vector2(0.63f, 0.63f), new Vector2(0.63f, 0.63f),
+                Vector2.zero, new Vector2(120f, 64f));
+            MakeStepperButton(_settingsView.transform, "+", new Vector2(0.715f, 0.63f),
+                () => OnStepPostIntensity(1));
+
+            // ── 画质（Bloom 门槛）──
+            MakeSettingsLabel("画质（Bloom 需中画质以上）", 0.54f);
+            _settingsQualityText = MakeSettingsValueButton("低", 0.54f, OnCycleQuality)
+                .GetComponentInChildren<Text>();
+
+            // ── 鼠标灵敏度 ──
+            MakeSettingsLabel("鼠标灵敏度", 0.45f);
+            MakeStepperButton(_settingsView.transform, "-", new Vector2(0.545f, 0.45f),
+                () => OnStepSensitivity(-1));
+            _settingsSensitivityText = MakeLabel(_settingsView.transform, "1.0×", 32,
+                UiTheme.Accent,
+                new Vector2(0.63f, 0.45f), new Vector2(0.63f, 0.45f),
+                Vector2.zero, new Vector2(120f, 64f));
+            MakeStepperButton(_settingsView.transform, "+", new Vector2(0.715f, 0.45f),
+                () => OnStepSensitivity(1));
+
+            // ── 主音量 ──
+            MakeSettingsLabel("主音量", 0.36f);
+            MakeStepperButton(_settingsView.transform, "-", new Vector2(0.545f, 0.36f),
+                () => OnStepVolume(-1));
+            _settingsVolumeText = MakeLabel(_settingsView.transform, "100%", 32,
+                UiTheme.Accent,
+                new Vector2(0.63f, 0.36f), new Vector2(0.63f, 0.36f),
+                Vector2.zero, new Vector2(120f, 64f));
+            MakeStepperButton(_settingsView.transform, "+", new Vector2(0.715f, 0.36f),
+                () => OnStepVolume(1));
+
+            // ── 显示比例 ──
+            MakeSettingsLabel("显示比例", 0.27f);
+            _settingsDisplayAspectText = MakeSettingsValueButton("自动", 0.27f, OnCycleDisplayAspect)
+                .GetComponentInChildren<Text>();
+
+            // 说明文字：宽度按安全区比例给，别再固定像素（4:3 会顶满整屏被截）
+            Text hint = MakeLabel(_settingsView.transform,
+                "显示比例在原窗口内加黑边，不改变窗口大小；自动 = 满屏。",
+                20, new Color(0.55f, 0.55f, 0.6f),
+                new Vector2(0.5f, 0.17f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(0f, 40f));
+            hint.horizontalOverflow = HorizontalWrapMode.Wrap;
+            hint.raycastTarget = false;
+            PlaceRatioRect(hint.rectTransform, 0.5f, 0.17f, SettingsHintWidthRatio, 44f);
+
+            MakeMenuButton(_settingsView.transform, "返回", Vector2.zero,
+                new Vector2(0.5f, 0.08f), OpenTitle);
+
+            _settingsView.SetActive(false);
+        }
+
+        /// <summary>
+        /// 设置页左侧标签宽度占安全区宽度的比例。
+        ///
+        /// ⚠️ 不能让它顶到右侧控件：「-」按钮左沿在 0.545 - 半宽(64/2 设计像素)，
+        /// 标签右对齐到 0.36 + 0.34/2 = 0.53 就只剩一点点缝，4:3 下看着像贴在一起。
+        /// 0.30 让右沿落在 0.51，留出明确间距。
+        /// </summary>
+        private const float SettingsLabelWidthRatio = 0.30f;
+
+        /// <summary>设置页底部说明文字的宽度比例。</summary>
+        private const float SettingsHintWidthRatio = 0.9f;
+
+        /// <summary>
+        /// 设置页左侧那种「标题」标签：左锚固定、宽度按安全区比例。
+        /// 和右侧控件分居两栏，窄比例（4:3）下也不会压出画面。
+        /// </summary>
+        private void MakeSettingsLabel(string content, float centerY)
+        {
+            Text label = MakeLabel(_settingsView.transform, content, 30, Color.white,
+                new Vector2(0.5f, centerY), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(0f, 60f));
+
+            label.alignment = TextAnchor.MiddleRight;
+            label.horizontalOverflow = HorizontalWrapMode.Wrap;
+            label.raycastTarget = false;
+            PlaceRatioRect(label.rectTransform, 0.36f, centerY, SettingsLabelWidthRatio, 60f);
+        }
+
+        /// <summary>设置页右侧的「值按钮」：位置按比例给，宽度固定 200 设计像素。</summary>
+        private Button MakeSettingsValueButton(string label, float centerY,
+            UnityEngine.Events.UnityAction onClick)
+        {
+            var go = new GameObject("SettingsValue",
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
+            go.transform.SetParent(_settingsView.transform, false);
+
+            var rect = (RectTransform)go.transform;
+            PlaceRect(rect, new Vector2(0.66f, centerY), new Vector2(0.5f, 0.5f), Vector2.zero,
+                new Vector2(200f, 64f));
+
+            var image = go.GetComponent<Image>();
+            image.sprite = MakeRoundedSprite();
+            image.color = new Color(0.22f, 0.22f, 0.28f, 0.98f);
+            image.type = Image.Type.Sliced;
+
+            var button = go.GetComponent<Button>();
+            button.targetGraphic = image;
+            SetMenuButtonColors(button);
+
+            if (onClick != null)
+            {
+                button.onClick.AddListener(onClick);
+            }
+
+            // 文字铺满按钮（用比例锚点会让它飞出按钮）
+            Text labelText = MakeLabel(go.transform, label, 30,
+                new Color(1f, 0.96f, 0.85f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(200f, 64f));
+            labelText.raycastTarget = false;
+
+            RectTransform textRect = labelText.rectTransform;
+            textRect.anchorMin = Vector2.zero;
+            textRect.anchorMax = Vector2.one;
+            textRect.offsetMin = Vector2.zero;
+            textRect.offsetMax = Vector2.zero;
+
+            return button;
+        }
+
+        /// <summary>标题页「设置」。</summary>
+        private void OnSettingsClicked()
+        {
+            _menuOpen = true;
+            _menuRoot.SetActive(true);
+            _menuRoot.transform.SetAsLastSibling();
+            _titleView.SetActive(false);
+            _levelView.SetActive(false);
+            _endView.SetActive(false);
+            _customView.SetActive(false);
+            _achvView.SetActive(false);
+            if (_pauseView != null)
+            {
+                _pauseView.SetActive(false);
+            }
+            _settingsView.SetActive(true);
+
+            RefreshSettingsLabels();
+        }
+
+        /// <summary>把设置页的六项刷新成当前实际状态。</summary>
+        private void RefreshSettingsLabels()
+        {
+            var fx = ArtPostFx.Find();
+
+            bool enabled = fx != null
+                ? fx.UserEnabled
+                : PlayerPrefs.GetInt(ArtPostFx.EnabledKey, 1) != 0;
+            float intensity = fx != null
+                ? fx.UserIntensity
+                : PlayerPrefs.GetFloat(ArtPostFx.IntensityKey, ArtPostFx.DefaultIntensity);
+
+            if (_settingsPostText != null)
+            {
+                _settingsPostText.text = enabled ? "开" : "关";
+            }
+
+            if (_settingsIntensityText != null)
+            {
+                _settingsIntensityText.text = Mathf.RoundToInt(intensity * 100f) + "%";
+            }
+
+            if (_settingsQualityText != null)
+            {
+                _settingsQualityText.text = QualityLabel(QualitySettings.GetQualityLevel());
+            }
+
+            if (_settingsSensitivityText != null)
+            {
+                _settingsSensitivityText.text = ViewSensitivity.ToString("F1") + "×";
+            }
+
+            if (_settingsVolumeText != null)
+            {
+                _settingsVolumeText.text =
+                    Mathf.RoundToInt(AudioManager.LoadMasterVolume() * 100f) + "%";
+            }
+
+            if (_settingsDisplayAspectText != null)
+            {
+                _settingsDisplayAspectText.text =
+                    DisplayAspectPolicy.Label(DisplayAspectController.Current);
+            }
+        }
+
+        /// <summary>画质档 → 菜单文字（只认低 / 中 / 高）。</summary>
+        private static string QualityLabel(int level)
+        {
+            if (level <= 1)
+            {
+                return "低";
+            }
+
+            return level == 2 ? "中" : "高";
+        }
+
+        private void OnTogglePostFx()
+        {
+            var fx = ArtPostFx.Find();
+            bool next = fx != null
+                ? !fx.UserEnabled
+                : PlayerPrefs.GetInt(ArtPostFx.EnabledKey, 1) == 0;
+
+            if (fx != null)
+            {
+                fx.UserEnabled = next;
+            }
+
+            PlayerPrefs.SetInt(ArtPostFx.EnabledKey, next ? 1 : 0);
+            PlayerPrefs.Save();
+            RefreshSettingsLabels();
+        }
+
+        private void OnStepPostIntensity(int delta)
+        {
+            var fx = ArtPostFx.Find();
+            float current = fx != null
+                ? fx.UserIntensity
+                : PlayerPrefs.GetFloat(ArtPostFx.IntensityKey, ArtPostFx.DefaultIntensity);
+
+            float next = ScreenPostPolicy.StepIntensity(current, delta);
+
+            if (fx != null)
+            {
+                fx.UserIntensity = next;
+            }
+
+            PlayerPrefs.SetFloat(ArtPostFx.IntensityKey, next);
+            PlayerPrefs.Save();
+            RefreshSettingsLabels();
+        }
+
+        private void OnCycleQuality()
+        {
+            int next = ScreenPostPolicy.NextQuality(QualitySettings.GetQualityLevel());
+
+            QualitySettings.SetQualityLevel(next, true);
+            PlayerPrefs.SetInt(ArtPostFx.QualityKey, next);
+            PlayerPrefs.Save();
+            RefreshSettingsLabels();
+        }
+
+        /// <summary>设置页：灵敏度 ±0.1，夹在 ViewPanMapping 的合法范围。</summary>
+        private void OnStepSensitivity(int delta)
+        {
+            float next = Mathf.Clamp(
+                ViewSensitivity + delta * ViewPanMapping.SensitivityStep,
+                ViewPanMapping.MinSensitivity, ViewPanMapping.MaxSensitivity);
+
+            ViewSensitivity = next;
+            PlayerPrefs.SetFloat(ViewSensitivityKey, next);
+            PlayerPrefs.Save();
+            RefreshSettingsLabels();
+        }
+
+        /// <summary>设置页：主音量 ±10%，直接作用于 AudioListener（所有音源）。</summary>
+        private void OnStepVolume(int delta)
+        {
+            float current = AudioManager.LoadMasterVolume();
+            float next = Mathf.Clamp01(current + delta * 0.1f);
+
+            AudioManager.SetMasterVolume(next);
+            RefreshSettingsLabels();
+        }
+
+        /// <summary>设置页：显示比例 自动 → 16:9 → 16:10 → 4:3 循环（在窗口内加黑边）。</summary>
+        private void OnCycleDisplayAspect()
+        {
+            DisplayAspect next = DisplayAspectPolicy.Next(DisplayAspectController.Current);
+
+            DisplayAspectController.Apply(next);
+            ApplyAspectLayout();
+            RefreshSettingsLabels();
+        }
+
         private void OnStartClicked()
         {
             _menuOpen = true;
@@ -1356,6 +1705,10 @@ namespace NailongFNAF.UI
             _endView.SetActive(false);
             _customView.SetActive(false);
             _achvView.SetActive(false);
+            if (_settingsView != null)
+            {
+                _settingsView.SetActive(false);
+            }
 
             // 刷新关卡按钮的锁态（可能刚通关解锁了下一夜）
             RefreshLevelButtons();
@@ -1376,6 +1729,10 @@ namespace NailongFNAF.UI
             _levelView.SetActive(false);
             _endView.SetActive(false);
             _achvView.SetActive(false);
+            if (_settingsView != null)
+            {
+                _settingsView.SetActive(false);
+            }
             _customView.SetActive(true);
 
             _customConfig = CustomNightConfig.Load();
@@ -1392,6 +1749,10 @@ namespace NailongFNAF.UI
             _levelView.SetActive(false);
             _endView.SetActive(false);
             _customView.SetActive(false);
+            if (_settingsView != null)
+            {
+                _settingsView.SetActive(false);
+            }
             _achvView.SetActive(true);
 
             RefreshAchievementsView();
@@ -2332,6 +2693,31 @@ namespace NailongFNAF.UI
         // ---------------------------------------------------------------
         // 小工具（菜单专用，和主文件里的辅助并存）
         // ---------------------------------------------------------------
+
+        /// <summary>
+        /// 把元素摆成「以 <paramref name="centerX"/> 为中心、宽度占父宽 <paramref name="widthRatio"/>、
+        /// 高度固定 <paramref name="height"/>」。
+        ///
+        /// 为什么用比例锚点而不是算像素：父容器（安全区）在 BuildMenu 时还没布局完，
+        /// 那时算出来的像素是初始全屏宽度那套，切显示比例后不会跟着变。
+        /// 锚点按比例铺，父容器一变宽自动重排。
+        /// </summary>
+        private static void PlaceRatioRect(RectTransform rect, float centerX, float centerY,
+            float widthRatio, float height)
+        {
+            if (rect == null)
+            {
+                return;
+            }
+
+            float half = widthRatio * 0.5f;
+
+            rect.anchorMin = new Vector2(centerX - half, centerY);
+            rect.anchorMax = new Vector2(centerX + half, centerY);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.offsetMin = new Vector2(0f, -height * 0.5f);
+            rect.offsetMax = new Vector2(0f, height * 0.5f);
+        }
 
         private Image MakeMenuCard(Transform parent, string name, Vector2 anchor, Vector2 size)
         {

@@ -31,6 +31,31 @@ namespace NailongFNAF.UI
         private bool _enabled = true;
         private bool _warnedMissing;
 
+        /// <summary>设置页「氛围后处理」开关（PlayerPrefs，默认开）。</summary>
+        public const string EnabledKey = "nailong.postFxEnabled";
+
+        /// <summary>设置页「后处理强度」存档键（0 ~ 1，默认 0.85）。</summary>
+        public const string IntensityKey = "nailong.postFxIntensity";
+
+        /// <summary>设置页「画质」存档键（QualitySettings 档位 0 ~ 5）。</summary>
+        public const string QualityKey = "nailong.quality";
+
+        /// <summary>默认强度：和资源里配的调色 / 颗粒 / 暗角叠起来正好是「略有电影感」。</summary>
+        public const float DefaultIntensity = 0.85f;
+
+        /// <summary>强度乘在暗角上时的基准值（ArtPostFx.asset 里 Vignette.intensity = 0.18）。</summary>
+        private const float VignetteBase = 0.18f;
+
+        /// <summary>强度乘在颗粒上时的基准值（ArtPostFx.asset 里 Grain.intensity = 0.18）。</summary>
+        private const float GrainBase = 0.18f;
+
+        private float _userIntensity = DefaultIntensity;
+        private bool _userEnabled = true;
+        private Vignette _vignette;
+        private Grain _grain;
+        private float _vignetteApplied = -1f;
+        private float _grainApplied = -1f;
+
         /// <summary>后处理当前是否启用（默认启用）。</summary>
         public bool Enabled { get { return _enabled; } }
 
@@ -61,7 +86,30 @@ namespace NailongFNAF.UI
             }
 
             _instance = this;
+            LoadPreferences();
             LoadSettings();
+        }
+
+        /// <summary>
+        /// 读回设置页存档。画质档也在这里补一刀：ProjectSettings 默认是 Ultra(5)，
+        /// 玩家存过「低 / 中 / 高」就以存档为准。
+        /// </summary>
+        private void LoadPreferences()
+        {
+            _userEnabled = PlayerPrefs.GetInt(EnabledKey, 1) != 0;
+            _userIntensity = ScreenPostPolicy.Clamp01(PlayerPrefs.GetFloat(IntensityKey, DefaultIntensity));
+
+            ApplySavedQuality();
+        }
+
+        /// <summary>读存档里的画质档（1 低 / 2 中 / 3 高）；没存过就保持工程默认。</summary>
+        private static void ApplySavedQuality()
+        {
+            int quality = PlayerPrefs.GetInt(QualityKey, -1);
+            if (quality >= 1 && quality <= 3)
+            {
+                QualitySettings.SetQualityLevel(quality, true);
+            }
         }
 
         private void OnDestroy()
@@ -72,6 +120,12 @@ namespace NailongFNAF.UI
             }
 
             DetachLayer();
+
+            if (_profile != null)
+            {
+                Destroy(_profile);
+                _profile = null;
+            }
         }
 
         private void LateUpdate()
@@ -79,6 +133,86 @@ namespace NailongFNAF.UI
             if (_enabled)
             {
                 EnsureLayer();
+            }
+        }
+
+        /// <summary>设置页：氛围后处理开关（关掉 = 整层后处理不跑）。</summary>
+        public bool UserEnabled
+        {
+            get { return _userEnabled; }
+            set
+            {
+                _userEnabled = value;
+                ApplyIntensity();
+            }
+        }
+
+        /// <summary>设置页：后处理强度 0 ~ 1（默认 0.85）。</summary>
+        public float UserIntensity
+        {
+            get { return _userIntensity; }
+            set
+            {
+                _userIntensity = ScreenPostPolicy.Clamp01(value);
+                ApplyIntensity();
+            }
+        }
+
+        /// <summary>找当前场景里的全局后处理；没有就返回 null（菜单用，不硬依赖）。</summary>
+        public static ArtPostFx Find()
+        {
+            if (_instance != null)
+            {
+                return _instance;
+            }
+
+            return FindObjectOfType<ArtPostFx>();
+        }
+
+        /// <summary>
+        /// 把「开关 + 强度」落到 PPS 上：关掉 → 整个 Volume 不激活；
+        /// 开着 → 权重 = 强度，并把暗角 / 颗粒按强度缩放（强度 0 = 什么都看不见）。
+        /// </summary>
+        private void ApplyIntensity()
+        {
+            float effective = _userEnabled ? ScreenPostPolicy.Clamp01(_userIntensity) : 0f;
+            float weight = _userEnabled ? 1f : 0f;
+
+            var volume = GetComponentInChildren<PostProcessVolume>(true);
+            if (volume != null)
+            {
+                volume.weight = weight;
+            }
+
+            if (_profile == null)
+            {
+                return;
+            }
+
+            if (_vignette == null)
+            {
+                _profile.TryGetSettings(out _vignette);
+            }
+
+            if (_grain == null)
+            {
+                _profile.TryGetSettings(out _grain);
+            }
+
+            // 默认强度 0.85 时正好还原 ArtPostFx.asset 里配的基准值（0.18 / 0.18）；
+            // 往上调更强，往下调更淡，0 = 全关。
+            float scale = effective / DefaultIntensity;
+
+            if (_vignette != null && Mathf.Abs(_vignetteApplied - effective) > 0.001f)
+            {
+                _vignette.intensity.Override(scale * VignetteBase);
+                _vignetteApplied = effective;
+            }
+
+            if (_grain != null && Mathf.Abs(_grainApplied - effective) > 0.001f)
+            {
+                _grain.intensity.Override(scale * GrainBase);
+                _grainApplied = effective;
             }
         }
 
@@ -101,11 +235,20 @@ namespace NailongFNAF.UI
 
             _settingsLoaded = true;
 
+            // 画质档要先于后处理读取：存档里选过「中 / 高」才轮到 Bloom 类重效果
+            ApplySavedQuality();
+
             var assets = Resources.Load<ArtPostFxAssets>(AssetsResourcePath);
             if (assets != null)
             {
                 _resources = assets.resources;
-                _profile = assets.profile;
+                // ⚠️ 克隆一份运行时 profile：设置页会改 Vignette/Grain 的强度，
+                // 直接改 Resources 里的共享资产在编辑器里会把改动写回 .asset。
+                _profile = assets.profile != null ? Instantiate(assets.profile) : null;
+                if (_profile != null)
+                {
+                    _profile.hideFlags = HideFlags.DontSave;
+                }
             }
 
             if (_resources == null || _profile == null)
@@ -196,8 +339,9 @@ namespace NailongFNAF.UI
 
             volume.isGlobal = true;
             volume.priority = 10f;
-            volume.weight = 1f;
+            volume.weight = _userEnabled ? 1f : 0f;
             volume.sharedProfile = _profile;
+            ApplyIntensity();
         }
 
         private void DetachLayer()
