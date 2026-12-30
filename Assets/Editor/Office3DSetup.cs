@@ -39,6 +39,13 @@ namespace NailongFNAF.EditorTools
         private const float FrontX0 = -0.88f, FrontX1 = 0.88f;  // 前门 x 范围
         private const float FrontH = 2.10f;
 
+        /// <summary>
+        /// 门框向门洞里多探出的米数。墙在门洞处被切开，切口面和金属门框的内侧面原本
+        /// 正好共面 → 转头时 z-fighting 发抖（2026-12-30 用户「还有门框也抖」）。
+        /// 让门框内沿比墙切口多探出 3mm，金属就稳稳盖住墙的切口；3mm 对门洞尺寸可忽略。
+        /// </summary>
+        private const float FrameRecess = 0.003f;
+
         // 办公桌（DESK_MIN/DESK_MAX）
         private const float DokX0 = -2.00f, DokX1 = 2.00f, DokY1 = 0.80f, DokZ0 = 1.60f, DokZ1 = 2.60f;
 
@@ -66,6 +73,7 @@ namespace NailongFNAF.EditorTools
 
             BuildRoom(room.transform);
             BuildDoors(doors.transform);
+            BuildDoorFrames(room.transform, doors.transform);
             BuildDesk(furniture.transform);
             BuildProps(props.transform);
             BuildFanDetails(detail.transform);
@@ -156,12 +164,7 @@ namespace NailongFNAF.EditorTools
                 SideWall(parent, sx, (DoorZ0 + RZ0) * 0.5f, DoorZ0 - RZ0, RY1, 0f, "WallSideBack" + sx.ToString("F1"));
                 // 门楣
                 SideWall(parent, sx, (DoorZ0 + DoorZ1) * 0.5f, DoorZ1 - DoorZ0, RY1 - DoorH, DoorH, "WallSideTop" + sx.ToString("F1"));
-                // 门洞两侧的门框竖框（金属，同原渲染器 FRAME_W=0.11）
-                foreach (float fz2 in new[] { DoorZ0 - 0.055f, DoorZ1 + 0.055f })
-                {
-                    PbBox(parent, "DoorJamb" + fz2.ToString("F1"), sx, DoorH * 0.5f, fz2,
-                        T + 0.04f, DoorH, 0.11f, _matFrame, 0.55f, UVMode.WorldZY);
-                }
+                // 门洞两侧的金属竖框不在这里建 —— 统一由 BuildDoorFrames 建（内沿要避开墙切口，见 FrameRecess）
             }
 
             // 后墙整面（z=RZ0-T/2）—— 实际要留出前门洞的话它在前面那面；这是后墙（z=RZ0），
@@ -226,25 +229,14 @@ namespace NailongFNAF.EditorTools
             {
                 PbBox(parent, "Door_" + side.Item1, side.Item2, DoorH * 0.5f, (DoorZ0 + DoorZ1) * 0.5f,
                     T * 0.6f, DoorH, DoorZ1 - DoorZ0, _matFrame, 0.55f, UVMode.WorldZY);
-                // 门框（右/左竖框 + 上框）：用 metal
-                float fx = side.Item2;
-                PbBox(parent, "DoorFrame_Top_" + side.Item1, fx, DoorH + 0.055f, (DoorZ0 + DoorZ1) * 0.5f,
-                    T + 0.04f, 0.11f, DoorZ1 - DoorZ0 + 0.22f, _matFrame, 0.55f, UVMode.WorldZY);
+                // 门框（上框 + 两侧竖框 + 正门三框）统一由 BuildDoorFrames 建（内沿比墙切口多探出 FrameRecess）。
                 // 门框下沿贴地（门洞 v0=0）
-                PbBox(parent, "DoorThreshold_" + side.Item1, fx, 0.01f, (DoorZ0 + DoorZ1) * 0.5f,
+                PbBox(parent, "DoorThreshold_" + side.Item1, side.Item2, 0.01f, (DoorZ0 + DoorZ1) * 0.5f,
                     T + 0.04f, 0.02f, DoorZ1 - DoorZ0, _matFrame, 0.55f, UVMode.WorldZY);
             }
-
             // 正门（前门洞 x∈[-0.88, 0.88]，高 2.10）：**没有门板** —— 跟原版一致，
             // 这里就是一个敞开的门洞，正前方的走廊在洞外，由玩家用手电筒照。
-            // 只给门洞加一圈门框（原渲染器给三处门洞都描了 FRAME 边）。
-            foreach (float fxj in new[] { FrontX0 - 0.055f, FrontX1 + 0.055f })
-            {
-                PbBox(parent, "DoorJambFront" + fxj.ToString("F1"), fxj, FrontH * 0.5f, RZ1 + T * 0.5f,
-                    0.11f, FrontH, T + 0.04f, _matFrame, 0.55f, UVMode.WorldXY);
-            }
-            PbBox(parent, "DoorFrameFrontTop", 0f, FrontH + 0.055f, RZ1 + T * 0.5f,
-                FrontX1 - FrontX0 + 0.22f, 0.11f, T + 0.04f, _matFrame, 0.55f, UVMode.WorldXY);
+            // 门框见 BuildDoorFrames。
         }
 
         // ============================================================ 办公桌
@@ -681,7 +673,12 @@ namespace NailongFNAF.EditorTools
         private static void BuildWallDecor(Transform parent)
         {
             // 正门墙（z=RZ1 平面，朝玩家）。原 DECALS 坐标：u=x,v=y；避开正门洞 x∈[-0.99,0.99]、y<2.21
-            AddWallArtXY(parent, "Poster_Celebrate", -1.955f, 1.75f, 1.17f, 1.46f, "decal_celebrate.png");
+            //
+            // ⚠️ 海报下沿（y 1.02..1.12）和下面两张儿童画 Front_0 / Front_1 的上沿是**重叠**的
+            // （旧全景里就是海报压在画上面）。以前两者贴片都在 z=2.994 同一个平面上 →
+            // 重叠那一条来回闪（z-fighting，转头时深度精度一变就跳）。海报必须比儿童画
+            // 更靠近镜头 6mm（lift），保持「海报在前、小画在后」的遮挡关系。2026-12-29 用户报「转头时闪烁」。
+            AddWallArtXY(parent, "Poster_Celebrate", -1.955f, 1.75f, 1.17f, 1.46f, "decal_celebrate.png", lift: 0.006f);
             AddWallArtXY(parent, "Drawing_Front_0", -2.31f, 0.85f, 0.46f, 0.46f, "decal_draw_0.png");
             AddWallArtXY(parent, "Drawing_Front_1", -1.77f, 0.89f, 0.46f, 0.46f, "decal_draw_1.png");
             AddWallArtXY(parent, "Drawing_Front_2", -0.14f, 2.42f, 0.36f, 0.36f, "decal_draw_2.png");
@@ -728,6 +725,89 @@ namespace NailongFNAF.EditorTools
             AssetDatabase.SaveAssets();
             BuildRuntimePrefab();
             Debug.Log("[Office3DSetup] WallDecor 已重建");
+        }
+
+        /// <summary>
+        /// 只重建门框（正门左右竖框 + 上框、左右侧门的门楣上框 + 门洞两侧竖框），
+        /// 写回场景并重生成运行用预制体。
+        ///
+        /// 2026-12-30 用户「还有门框也抖」：这些门框内侧面原本和墙的门洞切口共面 → z-fighting。
+        /// 现在门框内沿比切口多探出 <see cref="FrameRecess"/>（3mm）。侧门的门板 / 门框上框 /
+        /// 门槛 / 合页不动 —— 门板是运行时 SpriteRenderer 接管的东西，位置必须留在 ±2.6。
+        /// </summary>
+        public static void RebuildDoorFramesInScene()
+        {
+            // ⚠️ 必须先 EnsureMaterials()：_matFrame 等静态材质引用是 EnsureMaterials 填的，
+            // 脚本重编译（domain reload）后是 null —— 漏了这句新门框会建成没有材质的空壳（mat=null）。
+            EnsureMaterials();
+            var root = GameObject.Find("Office3D");
+            if (root == null)
+            {
+                Debug.LogError("[Office3DSetup] 找不到 Office3D（先打开 Office3D.unity）");
+                return;
+            }
+            var room = root.transform.Find("Room");
+            var doors = root.transform.Find("Doors");
+            if (room == null || doors == null) { Debug.LogError("[Office3DSetup] 缺 Room / Doors"); return; }
+
+            // 收集要删的旧门框（Room 里的侧门竖框、Doors 里的正门框和侧门上框）
+            var old = new List<GameObject>();
+            foreach (Transform t in room)
+            {
+                if (t.name.StartsWith("DoorJamb")) old.Add(t.gameObject);
+            }
+            foreach (Transform t in doors)
+            {
+                if (t.name.StartsWith("DoorJambFront") || t.name.StartsWith("DoorFrameFrontTop") ||
+                    t.name.StartsWith("DoorFrame_Top_"))
+                {
+                    old.Add(t.gameObject);
+                }
+            }
+            foreach (var go in old) UnityEngine.Object.DestroyImmediate(go);
+
+            BuildDoorFrames(room, doors);
+
+            var scene = EditorSceneManager.GetActiveScene();
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+            AssetDatabase.SaveAssets();
+            BuildRuntimePrefab();
+            Debug.Log("[Office3DSetup] 门框已重建（内沿比墙切口多探出 " + (FrameRecess * 1000f).ToString("F0") + "mm）");
+        }
+
+        /// <summary>建门框：Room 里放侧门洞两侧竖框，Doors 里放侧门上框 + 正门三框。内沿一律比墙切口多探出 FrameRecess。</summary>
+        private static void BuildDoorFrames(Transform room, Transform doors)
+        {
+            // 侧门竖框（Room）
+            foreach (float sx in new[] { RX0 - T * 0.5f, RX1 + T * 0.5f })
+            {
+                float jambH = DoorH - FrameRecess;
+                foreach (float fz2 in new[] { DoorZ0 - 0.055f, DoorZ1 + 0.055f })
+                {
+                    float jz = fz2 + (fz2 < (DoorZ0 + DoorZ1) * 0.5f ? FrameRecess : -FrameRecess);
+                    PbBox(room, "DoorJamb" + fz2.ToString("F1"), sx, jambH * 0.5f, jz,
+                        T + 0.04f, jambH, 0.11f, _matFrame, 0.55f, UVMode.WorldZY);
+                }
+            }
+
+            // 侧门上框（Doors）
+            foreach (var side in new[] { ("Left", RX0 - T * 0.5f), ("Right", RX1 + T * 0.5f) })
+            {
+                PbBox(doors, "DoorFrame_Top_" + side.Item1, side.Item2, DoorH + 0.055f - FrameRecess, (DoorZ0 + DoorZ1) * 0.5f,
+                    T + 0.04f, 0.11f, DoorZ1 - DoorZ0 + 0.22f, _matFrame, 0.55f, UVMode.WorldZY);
+            }
+
+            // 正门三框（Doors）
+            float frontJambH = FrontH - FrameRecess;
+            foreach (float fxj in new[] { FrontX0 - 0.055f, FrontX1 + 0.055f })
+            {
+                float jx = fxj + (fxj < 0f ? FrameRecess : -FrameRecess);
+                PbBox(doors, "DoorJambFront" + fxj.ToString("F1"), jx, frontJambH * 0.5f, RZ1 + T * 0.5f,
+                    0.11f, frontJambH, T + 0.04f, _matFrame, 0.55f, UVMode.WorldXY);
+            }
+            PbBox(doors, "DoorFrameFrontTop", 0f, FrontH + 0.055f - FrameRecess, RZ1 + T * 0.5f,
+                FrontX1 - FrontX0 + 0.22f, 0.11f, T + 0.04f, _matFrame, 0.55f, UVMode.WorldXY);
         }
 
         // ============================================================ 相机 + 灯光
@@ -1293,11 +1373,15 @@ namespace NailongFNAF.EditorTools
             return go;
         }
 
-        private static void AddWallArtXY(Transform parent, string name, float cx, float cy, float w, float h, string texFile)
+        /// <param name="lift">额外向房间内（朝镜头）抬高的米数；用于让重叠的两张贴画分出前后层，
+        /// 否则共面会 z-fighting。默认 0 = 所有画都贴在离墙面 6mm 的同一层。</param>
+        private static void AddWallArtXY(Transform parent, string name, float cx, float cy, float w, float h, string texFile,
+            float lift = 0f)
         {
             // 原渲染器 DECALS 的「后墙」是带前门的那面（z=RZ1=+3.0，u=x,v=y）。
             // 我们把它贴在 WallFrontLeft/Right/Top 内表面，面向玩家（-z 方向），不镜像。
-            var go = MakeDecalQuad(parent, name, new Vector2(cx, cy), RZ1 - 0.006f, w, h, TexDir + "/" + texFile, faceNegZ: true);
+            // 镜头在房间内（z 更小），所以 z 越小越靠前。
+            var go = MakeDecalQuad(parent, name, new Vector2(cx, cy), RZ1 - 0.006f - lift, w, h, TexDir + "/" + texFile, faceNegZ: true);
         }
 
         /// <summary>侧墙上的画（法线朝室内）。side &lt; 0 = 左墙（x=RX0，法线 +x）；side &gt; 0 = 右墙（x=RX1，法线 -x）。</summary>
